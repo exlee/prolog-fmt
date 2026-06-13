@@ -17,6 +17,7 @@ pub struct ExploreOptions {
 }
 
 pub type ItemRef<'source> = Arc<Item<'source>>;
+pub type ClauseRef<'source> = Arc<Clause<'source>>;
 pub type CommentRef<'source> = Arc<Comment<'source>>;
 pub type ContinuousGroupRef<'source> = Arc<ContinuousGroup<'source>>;
 pub type InlineCommentRef<'source> = Arc<InlineComment<'source>>;
@@ -102,6 +103,14 @@ pub enum Predicate<'source> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct RegularPredicate<'source> {
+    pub source: &'source str,
+    pub span: Span,
+    pub clauses: Vec<ClauseRef<'source>>,
+    pub tainted: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Clause<'source> {
     pub source: &'source str,
     pub span: Span,
 }
@@ -321,11 +330,184 @@ fn explore_predicate<'source>(raw: RawItem<'source>, _state: &AppState) -> Predi
             }))
         }
     } else {
+        let clauses = split_regular_predicate(raw);
         Predicate::Regular(RegularPredicate {
             source: raw.source,
             span: raw.span,
+            tainted: clauses.is_none(),
+            clauses: clauses.unwrap_or_default(),
         })
     }
+}
+
+fn split_regular_predicate(raw: RawItem<'_>) -> Option<Vec<ClauseRef<'_>>> {
+    let body_start = find_top_level_operator(raw.source, b":-")? + 2;
+    let body_end = raw.source.trim_end().strip_suffix('.')?.len();
+    let body = &raw.source[body_start..body_end];
+    let mut clauses = Vec::new();
+    let mut nesting = Vec::new();
+    let mut quote = None;
+    let mut index = 0;
+    let mut clause_start = 0;
+
+    while index < body.len() {
+        let bytes = body.as_bytes();
+        let byte = bytes[index];
+        if let Some(delimiter) = quote {
+            if byte == b'\\' {
+                index += usize::min(2, bytes.len() - index);
+                continue;
+            }
+            if byte == delimiter {
+                if bytes.get(index + 1) == Some(&delimiter) {
+                    index += 2;
+                    continue;
+                }
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+
+        match byte {
+            b'\'' | b'"' | b'`' => quote = Some(byte),
+            b'%' => {
+                while index < bytes.len() && bytes[index] != b'\n' {
+                    index += 1;
+                }
+                continue;
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                index += 2;
+                while index < bytes.len()
+                    && !(bytes[index] == b'*' && bytes.get(index + 1) == Some(&b'/'))
+                {
+                    index += 1;
+                }
+                if index == bytes.len() {
+                    return None;
+                }
+                index += 2;
+                continue;
+            }
+            b'(' | b'[' | b'{' => nesting.push(byte),
+            b')' | b']' | b'}' => {
+                let expected = match byte {
+                    b')' => b'(',
+                    b']' => b'[',
+                    b'}' => b'{',
+                    _ => unreachable!(),
+                };
+                if nesting.pop() != Some(expected) {
+                    return None;
+                }
+            }
+            b',' | b';' if nesting.is_empty() => {
+                clauses.push(make_clause(raw, body_start, body, clause_start, index)?);
+                clause_start = index + 1;
+            }
+            b'-' if nesting.is_empty() && bytes.get(index + 1) == Some(&b'>') => {
+                clauses.push(make_clause(raw, body_start, body, clause_start, index)?);
+                clause_start = index + 2;
+                index += 1;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+
+    if quote.is_some() || !nesting.is_empty() {
+        return None;
+    }
+    clauses.push(make_clause(
+        raw,
+        body_start,
+        body,
+        clause_start,
+        body.len(),
+    )?);
+    Some(clauses)
+}
+
+fn make_clause<'source>(
+    raw: RawItem<'source>,
+    body_start: usize,
+    body: &'source str,
+    start: usize,
+    end: usize,
+) -> Option<ClauseRef<'source>> {
+    let segment = &body[start..end];
+    let leading = segment.len() - segment.trim_start().len();
+    let length = segment.trim().len();
+    let start = start + leading;
+    let end = start + length;
+    if start == end {
+        return None;
+    }
+    let absolute_start = raw.span.start + body_start + start;
+    let absolute_end = raw.span.start + body_start + end;
+    Some(Arc::new(Clause {
+        source: &body[start..end],
+        span: Span {
+            start: absolute_start,
+            end: absolute_end,
+            start_line: raw.span.start_line
+                + raw.source[..body_start + start]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count(),
+            end_line: raw.span.start_line
+                + raw.source[..body_start + end]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count(),
+        },
+    }))
+}
+
+fn find_top_level_operator(source: &str, operator: &[u8]) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let mut nesting: usize = 0;
+    let mut quote = None;
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if let Some(delimiter) = quote {
+            if byte == b'\\' {
+                index += usize::min(2, bytes.len() - index);
+                continue;
+            }
+            if byte == delimiter {
+                quote = None;
+            }
+        } else {
+            match byte {
+                b'\'' | b'"' | b'`' => quote = Some(byte),
+                b'%' => {
+                    while index < bytes.len() && bytes[index] != b'\n' {
+                        index += 1;
+                    }
+                    continue;
+                }
+                b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                    index += 2;
+                    while index < bytes.len()
+                        && !(bytes[index] == b'*' && bytes.get(index + 1) == Some(&b'/'))
+                    {
+                        index += 1;
+                    }
+                    index += usize::min(2, bytes.len() - index);
+                    continue;
+                }
+                b'(' | b'[' | b'{' => nesting += 1,
+                b')' | b']' | b'}' => nesting = nesting.saturating_sub(1),
+                _ if nesting == 0 && bytes[index..].starts_with(operator) => return Some(index),
+                _ => {}
+            }
+        }
+        index += 1;
+    }
+    None
 }
 
 fn split_raw_items(source: &str, options: ExploreOptions) -> Vec<RawItem<'_>> {
@@ -388,7 +570,7 @@ fn split_raw_items(source: &str, options: ExploreOptions) -> Vec<RawItem<'_>> {
                 b')' | b']' | b'}' => {
                     nesting.pop();
                 }
-                b'.' if nesting.is_empty() && is_item_terminator(bytes, index) => {
+                b'.' if is_item_terminator(bytes, index) => {
                     if let Some((start, start_line)) = start {
                         let end = index + 1;
                         let item_source = &source[start..end];
@@ -404,6 +586,7 @@ fn split_raw_items(source: &str, options: ExploreOptions) -> Vec<RawItem<'_>> {
                         });
                     }
                     start = None;
+                    nesting.clear();
                     index += 1;
                     continue;
                 }
@@ -1052,6 +1235,73 @@ mod tests {
                 "simplification CHR rule",
                 "simpagation CHR rule"
             ]
+        );
+    }
+
+    #[test]
+    fn splits_regular_predicate_into_top_level_clauses() {
+        let document = explore_document(
+            "route(X) :- first(X, pair(a, b)), (guard(X); fallback(X)), ready(X) -> go(X); stop(X).",
+        );
+        let Entry::Item(item) = &document.entries[0] else {
+            panic!("expected item")
+        };
+        let Item::Predicate(Predicate::Regular(predicate)) = item.as_ref() else {
+            panic!("expected regular predicate")
+        };
+
+        assert!(!predicate.tainted);
+        assert_eq!(
+            predicate
+                .clauses
+                .iter()
+                .map(|clause| clause.source)
+                .collect::<Vec<_>>(),
+            [
+                "first(X, pair(a, b))",
+                "(guard(X); fallback(X))",
+                "ready(X)",
+                "go(X)",
+                "stop(X)"
+            ]
+        );
+    }
+
+    #[test]
+    fn ignores_clause_operators_in_quotes_and_comments() {
+        let document =
+            explore_document("value(X) :- text('a,b;->'), first(X), % ignored , ; ->\n second(X).");
+        let Entry::Item(item) = &document.entries[0] else {
+            panic!("expected item")
+        };
+        let Item::Predicate(Predicate::Regular(predicate)) = item.as_ref() else {
+            panic!("expected regular predicate")
+        };
+
+        assert_eq!(predicate.clauses.len(), 3);
+        assert_eq!(predicate.clauses[0].source, "text('a,b;->')");
+        assert_eq!(predicate.clauses[2].source, "% ignored , ; ->\n second(X)");
+    }
+
+    #[test]
+    fn taints_unbalanced_regular_predicate_without_exposing_clauses() {
+        let document = explore_document("broken(X) :- first(X), second((X).\nhealthy.");
+        let Entry::Item(item) = &document.entries[0] else {
+            panic!("expected item")
+        };
+        let Item::Predicate(Predicate::Regular(predicate)) = item.as_ref() else {
+            panic!("expected regular predicate")
+        };
+
+        assert!(predicate.tainted);
+        assert!(predicate.clauses.is_empty());
+        assert_eq!(
+            document
+                .entries
+                .iter()
+                .filter(|entry| matches!(entry, Entry::Item(_)))
+                .count(),
+            2
         );
     }
 

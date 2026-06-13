@@ -220,6 +220,27 @@ fn print_item(output: &mut impl Write, index: usize, item: &Item<'_>) -> Result<
                 fact.name, fact.arity
             )
         }
+        Item::Predicate(Predicate::Regular(predicate)) => {
+            writeln!(
+                output,
+                "  predicate.kind=regular\n  predicate.tainted={}\n  predicate.clauses={}",
+                predicate.tainted,
+                predicate.clauses.len()
+            )
+            .map_err(|error| error.to_string())?;
+            for (index, clause) in predicate.clauses.iter().enumerate() {
+                writeln!(
+                    output,
+                    "    clause {}@{}..{}: {}",
+                    index + 1,
+                    clause.span.start,
+                    clause.span.end,
+                    clause.source
+                )
+                .map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        }
         Item::Predicate(predicate) => {
             writeln!(output, "  predicate.kind={}", predicate_label(predicate))
         }
