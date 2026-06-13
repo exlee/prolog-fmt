@@ -184,6 +184,12 @@ struct FactSignature<'source> {
     arity: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GroupSignature<'source> {
+    Callable(FactSignature<'source>),
+    Initialization,
+}
+
 pub fn explore_document(source: &str) -> Document<'_> {
     explore_document_with_options(source, ExploreOptions::default())
 }
@@ -240,6 +246,7 @@ fn discover_groups<'source>(clauses: &[ClauseRef<'source>]) -> Vec<Group<'source
         let signature = clause_signature(&continuous[index].clauses[0]).expect("group signature");
         let mut end = index + 1;
         while end < continuous.len()
+            && matches!(signature, GroupSignature::Callable(_))
             && clause_signature(&continuous[end].clauses[0]) == Some(signature)
         {
             end += 1;
@@ -662,20 +669,21 @@ fn term_signature(source: &str) -> Option<FactSignature<'_>> {
     })
 }
 
-fn clause_signature<'source>(clause: &Clause<'source>) -> Option<FactSignature<'source>> {
+fn clause_signature<'source>(clause: &Clause<'source>) -> Option<GroupSignature<'source>> {
     match clause {
-        Clause::Fact(fact) => Some(FactSignature {
+        Clause::Fact(fact) => Some(GroupSignature::Callable(FactSignature {
             name: fact.name,
             arity: fact.arity,
-        }),
+        })),
         Clause::Predicate(_) => {
             let source = clause.source();
             let operator = [":-", "-->", "<=>", "==>"]
                 .iter()
                 .filter_map(|operator| source.find(operator))
                 .min()?;
-            term_signature(source[..operator].trim())
+            term_signature(source[..operator].trim()).map(GroupSignature::Callable)
         }
+        Clause::Initialization(_) => Some(GroupSignature::Initialization),
         _ => None,
     }
 }
@@ -956,6 +964,31 @@ mod tests {
                 .entries
                 .iter()
                 .any(|entry| matches!(entry, Entry::Group(Group::Continuous(_))))
+        );
+    }
+
+    #[test]
+    fn groups_continuous_initialization_clauses() {
+        let document = explore_document(
+            ":- use_module(a).\n:- use_module(b).\n\n:- initialization(main).\n:- setting(value).",
+        );
+        let groups: Vec<_> = document
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Group(Group::Continuous(group)) => Some(group),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].clauses.len(), 2);
+        assert_eq!(groups[1].clauses.len(), 2);
+        assert!(
+            document
+                .entries
+                .iter()
+                .all(|entry| !matches!(entry, Entry::Group(Group::Split(_))))
         );
     }
 
