@@ -11,16 +11,19 @@ pub struct Document<'source> {
     pub entries: Vec<Entry<'source>>,
 }
 
+pub type ClauseRef<'source> = Arc<Clause<'source>>;
+pub type CommentRef<'source> = Arc<Comment<'source>>;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Entry<'source> {
-    Clause(Clause<'source>),
+    Clause(ClauseRef<'source>),
     Group(Group<'source>),
-    Comment(Comment<'source>),
+    Comment(CommentRef<'source>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Group<'source> {
-    pub clauses: Vec<Clause<'source>>,
+    pub clauses: Vec<ClauseRef<'source>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -144,7 +147,12 @@ struct FactSignature<'source> {
 pub fn explore_document(source: &str) -> Document<'_> {
     let raw_clauses = split_raw_clauses(source);
     let mut entries = explore_structural_entries(&raw_clauses);
-    entries.extend(find_comments(source).into_iter().map(Entry::Comment));
+    entries.extend(
+        find_comments(source)
+            .into_iter()
+            .map(Arc::new)
+            .map(Entry::Comment),
+    );
     entries.sort_by_key(Entry::start);
     Document { entries }
 }
@@ -170,6 +178,7 @@ fn explore_structural_entries<'source>(raw: &[RawClause<'source>]) -> Vec<Entry<
                         .iter()
                         .copied()
                         .map(explore_clause)
+                        .map(Arc::new)
                         .collect(),
                 }));
                 index = end;
@@ -177,7 +186,7 @@ fn explore_structural_entries<'source>(raw: &[RawClause<'source>]) -> Vec<Entry<
             }
         }
 
-        entries.push(Entry::Clause(explore_clause(current)));
+        entries.push(Entry::Clause(Arc::new(explore_clause(current))));
         index += 1;
     }
 
@@ -373,22 +382,25 @@ fn find_comments(source: &str) -> Vec<Comment<'_>> {
                     while index < bytes.len() && bytes[index] != b'\n' {
                         index += 1;
                     }
-                    let payload = LineComment {
-                        source: &source[start..index],
-                        span: Span {
-                            start,
-                            end: index,
-                            start_line: line,
-                            end_line: line,
-                        },
+                    let comment_source = &source[start..index];
+                    let span = Span {
+                        start,
+                        end: index,
+                        start_line: line,
+                        end_line: line,
                     };
                     comments.push(if inline {
-                        Comment::Inline(InlineComment {
-                            source: payload.source,
-                            span: payload.span,
-                        })
+                        let comment = Comment::Inline(InlineComment {
+                            source: comment_source,
+                            span,
+                        });
+                        comment
                     } else {
-                        Comment::Line(payload)
+                        let comment = Comment::Line(LineComment {
+                            source: comment_source,
+                            span,
+                        });
+                        comment
                     });
                     continue;
                 }
@@ -748,10 +760,14 @@ mod tests {
     #[test]
     fn counts_nested_fact_arguments() {
         let document = explore_document("person(alice, address(city, street)).");
-        let Entry::Clause(Clause::Fact(fact)) = &document.entries[0] else {
+        let Entry::Clause(clause) = &document.entries[0] else {
+            panic!("expected clause")
+        };
+        let Clause::Fact(fact) = clause.as_ref() else {
             panic!("expected fact")
         };
 
         assert_eq!((fact.name, fact.arity), ("person", 2));
     }
 }
+use std::sync::Arc;
