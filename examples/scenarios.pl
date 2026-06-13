@@ -52,10 +52,7 @@ state(S) ==> workable_state(S) | transition(S, visit_page).
 next_state(S, Action) :-
     NextStep is S.step + 1,
     append(S.history, [Action], NewHistory),
-                            NS = S.put_dict(
-  														#{step: NextStep,
-                current: Action, history: NewHistory}
-                            ), state(NS).
+                            NS = S.put_dict( #{step: NextStep, current: Action, history: NewHistory} ), state(NS).
     
     
                               

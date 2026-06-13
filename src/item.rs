@@ -1251,6 +1251,11 @@ fn spacing_between_items(
             }
         }
         (Some(_), Some(_)) => {
+            if matches!(previous.as_ref(), Item::Initialization(_))
+                && matches!(next.as_ref(), Item::Initialization(_))
+            {
+                return Some(1);
+            }
             let previous = predicate_signature(previous);
             let next = predicate_signature(next);
             if matches!((previous, next), (Some(left), Some(right)) if left.name == right.name && left.arity != right.arity)

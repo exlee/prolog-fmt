@@ -677,6 +677,16 @@ mod tests {
     }
 
     #[test]
+    fn initialization_groups_have_one_blank_line_between_them() {
+        assert_eq!(
+            render(
+                ":- use_module(a).\n:- use_module(b).\n\n:- initialization(main).\n:- setting(value)."
+            ),
+            ":- use_module(a).\n:- use_module(b).\n\n:- initialization(main).\n:- setting(value)."
+        );
+    }
+
+    #[test]
     fn block_comments_have_one_blank_line_after_them() {
         assert_eq!(
             render("%heading\n%details\nfact."),
