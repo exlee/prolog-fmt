@@ -353,6 +353,10 @@ fn split_raw_clauses(source: &str, options: ExploreOptions) -> Vec<RawClause<'_>
                     while index < bytes.len() && bytes[index] != b'\n' {
                         index += 1;
                     }
+                    if index < bytes.len() {
+                        line += 1;
+                        index += 1;
+                    }
                     continue;
                 }
                 b'/' if bytes.get(index + 1) == Some(&b'*') => {
@@ -1001,6 +1005,28 @@ mod tests {
             .collect();
 
         assert_eq!(clauses.len(), 1);
+    }
+
+    #[test]
+    fn comments_are_ignored_during_clause_discovery() {
+        let document = explore_document(
+            "% heading\n/* before */\n\nfact. % after\npredicate(X) :- % middle\n body(X).",
+        );
+        let clauses: Vec<_> = document
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Clause(clause) => Some(clause),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(clauses.len(), 2);
+        assert_eq!(clauses[0].source(), "fact.");
+        assert_eq!(clauses[0].span().start_line, 4);
+        assert_eq!(clauses[1].source(), "predicate(X) :- % middle\n body(X).");
+        assert_eq!(clauses[1].span().start_line, 5);
+        assert_eq!(clauses[1].span().end_line, 6);
     }
 
     #[test]
