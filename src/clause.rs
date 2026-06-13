@@ -196,13 +196,17 @@ pub fn explore_document_with_options(source: &str, options: ExploreOptions) -> D
         .map(explore_clause)
         .map(Arc::new)
         .collect();
+    let (groups, comments) = std::thread::scope(|scope| {
+        let groups = scope.spawn(|| discover_groups(source, &clauses));
+        let comments = scope.spawn(|| find_comments(source));
+        (
+            groups.join().expect("group discovery task failed"),
+            comments.join().expect("comment discovery task failed"),
+        )
+    });
     let mut entries: Vec<_> = clauses.iter().cloned().map(Entry::Clause).collect();
-    entries.extend(
-        discover_groups(source, &clauses)
-            .into_iter()
-            .map(Entry::Group),
-    );
-    entries.extend(find_comments(source).into_iter().map(Entry::Comment));
+    entries.extend(groups.into_iter().map(Entry::Group));
+    entries.extend(comments.into_iter().map(Entry::Comment));
     entries.sort_by_key(Entry::start);
     Document { entries }
 }
