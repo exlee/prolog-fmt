@@ -3,7 +3,9 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
+use crate::app_state::AppState;
 use crate::item::{
     CHRPredicate, Comment, Document, Entry, ExploreOptions, Group, Item, Predicate,
     explore_document, explore_document_with_options,
@@ -29,6 +31,7 @@ pub async fn main() -> ExitCode {
 
 async fn run() -> Result<(), String> {
     let args = parse_args(env::args().skip(1))?;
+    let state = Arc::new(AppState::default());
     let source = match &args.input {
         Some(path) => fs::read_to_string(path)
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?,
@@ -43,7 +46,7 @@ async fn run() -> Result<(), String> {
 
     if args.debug {
         let options = ExploreOptions { swi: args.swi };
-        let debug = tokio::task::spawn_blocking(move || render_debug(&source, options))
+        let debug = tokio::task::spawn_blocking(move || render_debug(&source, options, &state))
             .await
             .map_err(|error| format!("analysis task failed: {error}"))??;
         return io::stderr()
@@ -96,11 +99,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     Ok(parsed)
 }
 
-fn render_debug(source: &str, options: ExploreOptions) -> Result<String, String> {
+fn render_debug(source: &str, options: ExploreOptions, state: &AppState) -> Result<String, String> {
     let document = if options == ExploreOptions::default() {
-        explore_document(source)
+        explore_document(source, state)
     } else {
-        explore_document_with_options(source, options)
+        explore_document_with_options(source, options, state)
     };
     let mut output = Vec::new();
 
@@ -320,7 +323,7 @@ mod tests {
     #[test]
     fn debug_renders_entities_and_references() {
         let source = "person(a).\nperson(b).\n% one\n% two\n";
-        let debug = render_debug(source, ExploreOptions::default()).unwrap();
+        let debug = render_debug(source, ExploreOptions::default(), &AppState::default()).unwrap();
 
         assert!(debug.contains("fact.name=\"person\""));
         assert!(debug.contains("continuous group"));

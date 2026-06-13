@@ -190,21 +190,25 @@ enum GroupSignature<'source> {
     Initialization,
 }
 
-pub fn explore_document(source: &str) -> Document<'_> {
-    explore_document_with_options(source, ExploreOptions::default())
+pub fn explore_document<'source>(source: &'source str, state: &AppState) -> Document<'source> {
+    explore_document_with_options(source, ExploreOptions::default(), state)
 }
 
-pub fn explore_document_with_options(source: &str, options: ExploreOptions) -> Document<'_> {
+pub fn explore_document_with_options<'source>(
+    source: &'source str,
+    options: ExploreOptions,
+    state: &AppState,
+) -> Document<'source> {
     let raw_items = split_raw_items(source, options);
     let items: Vec<_> = raw_items
         .iter()
         .copied()
-        .map(explore_item)
+        .map(|raw| explore_item(raw, state))
         .map(Arc::new)
         .collect();
     let (groups, comments) = std::thread::scope(|scope| {
-        let groups = scope.spawn(|| discover_groups(&items));
-        let comments = scope.spawn(|| find_comments(source, &items));
+        let groups = scope.spawn(|| discover_groups(&items, state));
+        let comments = scope.spawn(|| find_comments(source, &items, state));
         (
             groups.join().expect("group discovery task failed"),
             comments.join().expect("comment discovery task failed"),
@@ -217,7 +221,7 @@ pub fn explore_document_with_options(source: &str, options: ExploreOptions) -> D
     Document { entries }
 }
 
-fn discover_groups<'source>(items: &[ItemRef<'source>]) -> Vec<Group<'source>> {
+fn discover_groups<'source>(items: &[ItemRef<'source>], _state: &AppState) -> Vec<Group<'source>> {
     let mut continuous = Vec::new();
     let mut index = 0;
     while index < items.len() {
@@ -261,7 +265,7 @@ fn discover_groups<'source>(items: &[ItemRef<'source>]) -> Vec<Group<'source>> {
     groups
 }
 
-fn explore_item(raw: RawItem<'_>) -> Item<'_> {
+fn explore_item<'source>(raw: RawItem<'source>, state: &AppState) -> Item<'source> {
     match raw.broad {
         BroadItem::Fact => {
             let signature = fact_signature(raw.source).expect("fact has signature");
@@ -272,7 +276,7 @@ fn explore_item(raw: RawItem<'_>) -> Item<'_> {
                 arity: signature.arity,
             })
         }
-        BroadItem::Predicate => Item::Predicate(explore_predicate(raw)),
+        BroadItem::Predicate => Item::Predicate(explore_predicate(raw, state)),
         BroadItem::MacroPredicate => Item::Predicate(Predicate::Macro(MacroPredicate {
             source: raw.source,
             span: raw.span,
@@ -292,7 +296,7 @@ fn explore_item(raw: RawItem<'_>) -> Item<'_> {
     }
 }
 
-fn explore_predicate(raw: RawItem<'_>) -> Predicate<'_> {
+fn explore_predicate<'source>(raw: RawItem<'source>, _state: &AppState) -> Predicate<'source> {
     let significant = significant_top_level(raw.source);
     if contains_operator(&significant, b"-->") {
         Predicate::DCG(DCGPredicate {
@@ -431,6 +435,7 @@ fn split_raw_items(source: &str, options: ExploreOptions) -> Vec<RawItem<'_>> {
 fn find_comments<'source>(
     source: &'source str,
     items: &[ItemRef<'source>],
+    _state: &AppState,
 ) -> Vec<CommentRef<'source>> {
     let (mut line_comments, inline_comments) = std::thread::scope(|scope| {
         let line_comments = scope.spawn(|| find_line_comments(source));
@@ -898,6 +903,14 @@ fn merge_spans(first: Span, last: Span) -> Span {
 mod tests {
     use super::*;
 
+    fn explore_document(source: &str) -> Document<'_> {
+        super::explore_document(source, &AppState::default())
+    }
+
+    fn explore_document_with_options(source: &str, options: ExploreOptions) -> Document<'_> {
+        super::explore_document_with_options(source, options, &AppState::default())
+    }
+
     #[test]
     fn builds_document_entries_and_groups_without_comments_affecting_structure() {
         let document = explore_document(
@@ -1148,4 +1161,5 @@ mod tests {
         )));
     }
 }
+use crate::app_state::AppState;
 use std::sync::Arc;
