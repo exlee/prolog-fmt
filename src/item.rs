@@ -769,17 +769,17 @@ fn scan_comments(source: &str, offset: usize, first_line: usize) -> Vec<Comment<
                 b'\'' | b'"' | b'`' => quote = Some(byte),
                 b'%' => {
                     let start = index;
-                    let inline = source[..start]
-                        .rsplit_once('\n')
-                        .map_or(&source[..start], |(_, line)| line)
+                    let line_start = source[..start].rfind('\n').map_or(0, |index| index + 1);
+                    let inline = source[line_start..start]
                         .chars()
                         .any(|character| !character.is_whitespace());
                     while index < bytes.len() && bytes[index] != b'\n' {
                         index += 1;
                     }
-                    let comment_source = &source[start..index];
+                    let comment_start = if inline { start } else { line_start };
+                    let comment_source = &source[comment_start..index];
                     let span = Span {
-                        start: offset + start,
+                        start: offset + comment_start,
                         end: offset + index,
                         start_line: line,
                         end_line: line,
@@ -1066,16 +1066,32 @@ impl Document<'_> {
             })
             .flat_map(|vertical| vertical.comments.iter().map(|comment| comment.span.start))
             .collect();
+        let block_members: Vec<_> = self
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Comment(comment) => match comment.as_ref() {
+                    Comment::Block(block) => Some(block),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .flat_map(|block| block.comments.iter().map(|comment| comment.span.start))
+            .collect();
         let mut entries: Vec<_> = self
             .entries
             .iter()
             .filter(|entry| match entry {
                 Entry::Item(_) => true,
                 Entry::Comment(comment) => {
-                    matches!(comment.as_ref(), Comment::Line(_))
+                    matches!(comment.as_ref(), Comment::Block(_))
                         || matches!(
                             comment.as_ref(),
                             Comment::Inline(inline) if !vertical_members.contains(&inline.span.start)
+                        )
+                        || matches!(
+                            comment.as_ref(),
+                            Comment::Line(line) if !block_members.contains(&line.span.start)
                         )
                 }
                 Entry::Group(_) => false,
@@ -1260,8 +1276,10 @@ impl VerticalComment<'_> {
 }
 
 impl BlockComment<'_> {
-    pub fn render(&self, _buffer: &mut RenderBuffer) {
-        // Relationship entity: referenced line comments render independently.
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        for comment in &self.comments {
+            comment.render(buffer);
+        }
     }
 }
 
@@ -1272,13 +1290,16 @@ impl InlineComment<'_> {
 }
 
 impl LineComment<'_> {
-    pub fn render(&self, buffer: &mut RenderBuffer) {
-        let source = if self.source.trim_start().starts_with('%') {
-            self.source.trim_start()
-        } else {
-            self.source
-        };
-        buffer.push_block(self.span.start_line, source);
+    pub fn render(&self, buffer: &mut RenderBuffer) -> String {
+        buffer.push_block(self.span.start_line, {
+            let source: &str = self.source;
+            let trimmed = source.trim_start();
+            let Some(content) = trimmed.strip_prefix('%') else {
+                return source.to_owned()
+            };
+            let indentation = &source[..source.len() - trimmed.len()];
+            format!("%{indentation}{content}")
+        });
     }
 }
 
@@ -1677,6 +1698,23 @@ mod tests {
 
         assert_eq!(vertical.expect("vertical comment").comments.len(), 2);
         assert_eq!(block.expect("block comment").comments.len(), 2);
+    }
+
+    #[test]
+    fn block_comment_renders_members_and_moves_indented_markers() {
+        let document = explore_document("%portray(s(S,L,V,H)) :- \n  %format(\"Step: ~d\", [S]).");
+
+        assert_eq!(
+            document.render(),
+            "%portray(s(S,L,V,H)) :- \n%  format(\"Step: ~d\", [S])."
+        );
+    }
+
+    #[test]
+    fn standalone_line_comment_moves_indented_marker() {
+        let document = explore_document("  % explanation");
+
+        assert_eq!(document.render(), "%   explanation");
     }
 
     #[test]

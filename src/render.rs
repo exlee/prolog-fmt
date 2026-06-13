@@ -337,7 +337,7 @@ mod tests {
     fn comments_render_once_from_discovered_comment_entities() {
         assert_eq!(
             render("value(X) :- first(X), % inline\n  % line\n second(X)."),
-            "value(X) :-\n    first(X), % inline\n% line\n    second(X)."
+            "value(X) :-\n    first(X), % inline\n%   line\n    second(X)."
         );
     }
 
