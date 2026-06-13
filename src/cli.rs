@@ -125,6 +125,7 @@ fn print_document(output: &mut impl Write, document: &Document<'_>) -> Result<()
                     for clause in &group.clauses {
                         writeln!(output, "  references {}", clause_reference(clause))
                             .map_err(|error| error.to_string())?;
+                        print_referenced_source(output, clause.source())?;
                     }
                 }
                 Group::Split(group) => {
@@ -146,6 +147,11 @@ fn print_document(output: &mut impl Write, document: &Document<'_>) -> Result<()
                             continuous.clauses.len()
                         )
                         .map_err(|error| error.to_string())?;
+                        for clause in &continuous.clauses {
+                            writeln!(output, "    references {}", clause_reference(clause))
+                                .map_err(|error| error.to_string())?;
+                            print_referenced_source(output, clause.source())?;
+                        }
                     }
                 }
             },
@@ -213,6 +219,7 @@ fn print_comment(
                     member.span.start, member.span.end
                 )
                 .map_err(|error| error.to_string())?;
+                print_referenced_source(output, member.source)?;
             }
             Ok(())
         }
@@ -224,6 +231,7 @@ fn print_comment(
                     member.span.start, member.span.end
                 )
                 .map_err(|error| error.to_string())?;
+                print_referenced_source(output, member.source)?;
             }
             Ok(())
         }
@@ -233,6 +241,13 @@ fn print_comment(
 fn clause_reference(clause: &Clause<'_>) -> String {
     let span = clause.span();
     format!("{}@{}..{}", clause.label(), span.start, span.end)
+}
+
+fn print_referenced_source(output: &mut impl Write, source: &str) -> Result<(), String> {
+    for line in source.trim().lines() {
+        writeln!(output, "    | {line}").map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 fn predicate_label(predicate: &Predicate<'_>) -> &'static str {
@@ -274,7 +289,9 @@ mod tests {
         assert!(debug.contains("fact.name=\"person\""));
         assert!(debug.contains("continuous group"));
         assert!(debug.contains("references fact@"));
+        assert!(debug.contains("| person(a)."));
         assert!(debug.contains("block comment"));
         assert!(debug.contains("references line-comment@"));
+        assert!(debug.contains("| % one"));
     }
 }
