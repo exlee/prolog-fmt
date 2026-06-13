@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::clause::{Clause, Comment, find_comments, split_clauses};
+use crate::clause::{AnalyzedItem, Clause, Comment, group_clauses};
 
 #[derive(Debug, Default)]
 struct Args {
@@ -13,8 +13,8 @@ struct Args {
     debug: bool,
 }
 
-pub fn main() -> ExitCode {
-    match run() {
+pub async fn main() -> ExitCode {
+    match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("prolog-fmt: {message}");
@@ -23,7 +23,7 @@ pub fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), String> {
+async fn run() -> Result<(), String> {
     let args = parse_args(env::args().skip(1))?;
     let source = match &args.input {
         Some(path) => fs::read_to_string(path)
@@ -37,9 +37,13 @@ fn run() -> Result<(), String> {
         }
     };
 
-    let clauses = split_clauses(&source);
     if args.debug {
-        return print_debug(&clauses, &find_comments(&source));
+        let debug = tokio::task::spawn_blocking(move || render_debug(&source))
+            .await
+            .map_err(|error| format!("analysis task failed: {error}"))??;
+        return io::stderr()
+            .write_all(debug.as_bytes())
+            .map_err(|error| format!("cannot write debug output: {error}"));
     }
 
     if args.write {
@@ -86,41 +90,72 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     Ok(parsed)
 }
 
-fn print_debug(clauses: &[Clause<'_>], comments: &[Comment<'_>]) -> Result<(), String> {
-    let stderr = io::stderr();
-    let mut output = stderr.lock();
+fn render_debug(source: &str) -> Result<String, String> {
+    let items = group_clauses(source);
+    let mut output = Vec::new();
 
+    writeln!(&mut output, "items: {}", items.len()).map_err(|error| error.to_string())?;
+    for (index, item) in items.iter().enumerate() {
+        match item {
+            AnalyzedItem::Clause(clause) => print_clause(&mut output, index, clause)?,
+            AnalyzedItem::Group(group) => {
+                writeln!(
+                    output,
+                    "\n=== item {}: facts {}/{} group, continuation={} ===",
+                    index + 1,
+                    group.signature.name,
+                    group.signature.arity,
+                    group.continuation
+                )
+                .map_err(|error| error.to_string())?;
+                for item in &group.items {
+                    match item {
+                        crate::clause::ClauseGroupItem::Clause(clause) => {
+                            print_clause(&mut output, index, clause)?;
+                        }
+                        crate::clause::ClauseGroupItem::Comment(comment) => {
+                            print_comment(&mut output, comment)?;
+                        }
+                    }
+                }
+            }
+            AnalyzedItem::Comments(group) => {
+                writeln!(output, "\n=== item {}: comments ===", index + 1)
+                    .map_err(|error| error.to_string())?;
+                for comment in &group.comments {
+                    print_comment(&mut output, comment)?;
+                }
+            }
+        }
+    }
+
+    String::from_utf8(output).map_err(|error| error.to_string())
+}
+
+fn print_clause(output: &mut impl Write, index: usize, clause: &Clause<'_>) -> Result<(), String> {
     writeln!(
         output,
-        "clauses: {}, comments: {}",
-        clauses.len(),
-        comments.len()
+        "\n--- item {}: {} clause, continuation={} (lines {}-{}) ---\n{}",
+        index + 1,
+        clause.kind.label(),
+        clause.continuation,
+        clause.start_line,
+        clause.end_line,
+        clause.text.trim()
     )
-    .map_err(|error| error.to_string())?;
-    for comment in comments {
-        writeln!(
-            output,
-            "\n--- {} comment (line {}) ---\n{}",
-            comment.kind.label(),
-            comment.line,
-            comment.text
-        )
-        .map_err(|error| error.to_string())?;
-    }
-    for (index, clause) in clauses.iter().enumerate() {
-        writeln!(
-            output,
-            "\n--- clause {}: {} (lines {}-{}) ---\n{}",
-            index + 1,
-            clause.kind.label(),
-            clause.start_line,
-            clause.end_line,
-            clause.text.trim()
-        )
-        .map_err(|error| error.to_string())?;
-    }
+    .map_err(|error| error.to_string())
+}
 
-    Ok(())
+fn print_comment(output: &mut impl Write, comment: &Comment<'_>) -> Result<(), String> {
+    writeln!(
+        output,
+        "\n--- {} comment (lines {}-{}) ---\n{}",
+        comment.kind.label(),
+        comment.line,
+        comment.end_line,
+        comment.text
+    )
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
