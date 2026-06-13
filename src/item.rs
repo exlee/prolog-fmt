@@ -1379,7 +1379,7 @@ fn free_item_spacing(item: &ItemRef<'_>) -> usize {
 
 fn item_renders_multiline(item: &ItemRef<'_>) -> bool {
     match item.as_ref() {
-        Item::Predicate(Predicate::Regular(predicate)) => !predicate.tainted,
+        Item::Predicate(Predicate::Regular(predicate)) => !predicate.renders_inline(),
         Item::Predicate(Predicate::CHR(CHRPredicate::OneSided(predicate))) => !predicate.tainted,
         Item::Predicate(Predicate::CHR(CHRPredicate::Simplification(predicate))) => {
             !predicate.tainted
@@ -1425,9 +1425,23 @@ impl RegularPredicate<'_> {
             buffer.push_discovered_source(self.span.start_line, self.source);
             return;
         }
+        if self.renders_inline() {
+            buffer.push_code_block(
+                self.span.start_line,
+                &format!("{} :- {}.", self.head, self.clauses[0].render()),
+            );
+            return;
+        }
         buffer.push_code_block(self.span.start_line, &format!("{} :-", self.head));
         compose_clauses(buffer, &self.clauses);
         buffer.append_to_last_line(".");
+    }
+
+    fn renders_inline(&self) -> bool {
+        !self.tainted
+            && !self.head.contains('\n')
+            && self.clauses.len() == 1
+            && !self.clauses[0].render().contains('\n')
     }
 }
 
@@ -1875,6 +1889,26 @@ mod tests {
     }
 
     #[test]
+    fn grouped_single_clause_predicates_render_inline_without_spacing() {
+        let document = explore_document("page(P) :- anon_page(P).\npage(P) :- auth_page(P).");
+
+        assert_eq!(
+            document.render(),
+            "page(P) :- anon_page(P).\npage(P) :- auth_page(P)."
+        );
+    }
+
+    #[test]
+    fn multiline_single_clause_predicate_stays_multiline() {
+        let document = explore_document("value(X) :- body([one,\ntwo]).");
+
+        assert_eq!(
+            document.render(),
+            "value(X) :-\n    body([\n            one,\n            two\n    ])."
+        );
+    }
+
+    #[test]
     fn groups_continuous_initialization_items() {
         let document = explore_document(
             ":- use_module(a).\n:- use_module(b).\n\n:- initialization(main).\n:- setting(value).",
@@ -1982,7 +2016,7 @@ mod tests {
         let compact = explore_document("value(X) :- a(X) -> b(X) ; c(X).");
         let multiline = explore_document("value(X) :- a(X) ->\n b(X) ; c(X).");
 
-        assert_eq!(compact.render(), "value(X) :-\n    a(X) -> b(X) ; c(X).");
+        assert_eq!(compact.render(), "value(X) :- a(X) -> b(X) ; c(X).");
         assert_eq!(
             multiline.render(),
             "value(X) :-\n    a(X)\n    -> b(X)\n    ;  c(X)."

@@ -662,7 +662,7 @@ mod tests {
         assert_eq!(render("one.\ntwo."), "one.\n\ntwo.");
         assert_eq!(
             render("one(X) :- body(X).\ntwo(X) :- body(X)."),
-            "one(X) :-\n    body(X).\n\n\ntwo(X) :-\n    body(X)."
+            "one(X) :- body(X).\n\ntwo(X) :- body(X)."
         );
     }
 
@@ -672,7 +672,7 @@ mod tests {
             render(
                 "same(X) :- first(X).\nsame(X) :- second(X).\nsame(X,Y) :- first(X,Y).\nsame(X,Y) :- second(X,Y).\nother(X) :- first(X).\nother(X) :- second(X)."
             ),
-            "same(X) :-\n    first(X).\n\nsame(X) :-\n    second(X).\n\nsame(X,Y) :-\n    first(X,Y).\n\nsame(X,Y) :-\n    second(X,Y).\n\n\nother(X) :-\n    first(X).\n\nother(X) :-\n    second(X)."
+            "same(X) :- first(X).\nsame(X) :- second(X).\n\nsame(X,Y) :- first(X,Y).\nsame(X,Y) :- second(X,Y).\n\n\nother(X) :- first(X).\nother(X) :- second(X)."
         );
     }
 
