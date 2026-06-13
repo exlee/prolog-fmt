@@ -33,15 +33,15 @@ struct VerticalMember {
 }
 
 impl RenderBuffer {
-    pub fn schedule_vertical<'source>(
-        &mut self,
-        comments: impl IntoIterator<Item = (usize, &'source str)>,
-    ) {
+    pub fn schedule_vertical<T>(&mut self, comments: impl IntoIterator<Item = (usize, T)>)
+    where
+        T: Into<String>,
+    {
         let comments: Vec<_> = comments
             .into_iter()
             .map(|(source_line, text)| VerticalMember {
                 source_line,
-                text: text.to_owned(),
+                text: text.into(),
             })
             .collect();
         let Some(first) = comments.first() else {
@@ -337,7 +337,7 @@ mod tests {
     fn comments_render_once_from_discovered_comment_entities() {
         assert_eq!(
             render("value(X) :- first(X), % inline\n  % line\n second(X)."),
-            "value(X) :-\n    first(X), % inline\n%   line\n    second(X)."
+            "value(X) :-\n    first(X), % inline\n  % line\n    second(X)."
         );
     }
 

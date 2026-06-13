@@ -1104,13 +1104,13 @@ impl Document<'_> {
             if let Entry::Comment(comment) = entry
                 && let Comment::Vertical(vertical) = comment.as_ref()
             {
-                vertical.render(&mut buffer);
+                vertical.compose(&mut buffer);
             }
         }
         for entry in entries {
             match entry {
                 Entry::Item(item) => item.render(&mut buffer),
-                Entry::Comment(comment) => comment.render(&mut buffer),
+                Entry::Comment(comment) => comment.compose(&mut buffer),
                 Entry::Group(_) => {}
             }
             buffer.complete_through(entry.end_line());
@@ -1255,52 +1255,68 @@ impl CHRPredicate<'_> {
 }
 
 impl Comment<'_> {
-    pub fn render(&self, buffer: &mut RenderBuffer) {
+    pub fn compose(&self, buffer: &mut RenderBuffer) {
         match self {
-            Self::Inline(value) => value.render(buffer),
-            Self::Line(value) => value.render(buffer),
-            Self::Vertical(value) => value.render(buffer),
-            Self::Block(value) => value.render(buffer),
+            Self::Inline(value) => buffer.attach_inline(value.span.start_line, &value.render()),
+            Self::Line(value) => buffer.push_block(value.span.start_line, value.render()),
+            Self::Vertical(value) => value.compose(buffer),
+            Self::Block(value) => value.compose(buffer),
         }
     }
 }
 
 impl VerticalComment<'_> {
-    pub fn render(&self, buffer: &mut RenderBuffer) {
+    pub fn compose(&self, buffer: &mut RenderBuffer) {
         buffer.schedule_vertical(
             self.comments
                 .iter()
-                .map(|comment| (comment.span.start_line, comment.source)),
+                .map(|comment| (comment.span.start_line, comment.render())),
         );
     }
 }
 
 impl BlockComment<'_> {
-    pub fn render(&self, buffer: &mut RenderBuffer) {
+    pub fn compose(&self, buffer: &mut RenderBuffer) {
         for comment in &self.comments {
-            comment.render(buffer);
+            buffer.push_block(
+                comment.span.start_line,
+                move_line_comment_marker(&comment.render()),
+            );
         }
     }
 }
 
 impl InlineComment<'_> {
-    pub fn render(&self, buffer: &mut RenderBuffer) {
-        buffer.attach_inline(self.span.start_line, self.source);
+    pub fn render(&self) -> String {
+        normalize_comment_spacing(self.source)
     }
 }
 
 impl LineComment<'_> {
-    pub fn render(&self, buffer: &mut RenderBuffer) -> String {
-        buffer.push_block(self.span.start_line, {
-            let source: &str = self.source;
-            let trimmed = source.trim_start();
-            let Some(content) = trimmed.strip_prefix('%') else {
-                return source.to_owned()
-            };
-            let indentation = &source[..source.len() - trimmed.len()];
-            format!("%{indentation}{content}")
-        });
+    pub fn render(&self) -> String {
+        normalize_comment_spacing(self.source)
     }
+}
+
+fn normalize_comment_spacing(source: &str) -> String {
+    let Some(marker) = source.find('%') else {
+        return source.to_owned();
+    };
+    let content = marker + 1;
+    if source[content..].starts_with(char::is_whitespace) || content == source.len() {
+        source.to_owned()
+    } else {
+        format!("{} {}", &source[..content], &source[content..])
+    }
+}
+
+fn move_line_comment_marker(source: &str) -> String {
+    let trimmed = source.trim_start();
+    let Some(content) = trimmed.strip_prefix('%') else {
+        return source.to_owned();
+    };
+    let indentation = &source[..source.len() - trimmed.len()];
+    format!("%{indentation}{content}")
 }
 
 impl Entry<'_> {
@@ -1706,15 +1722,41 @@ mod tests {
 
         assert_eq!(
             document.render(),
-            "%portray(s(S,L,V,H)) :- \n%  format(\"Step: ~d\", [S])."
+            "% portray(s(S,L,V,H)) :- \n%   format(\"Step: ~d\", [S])."
         );
     }
 
     #[test]
-    fn standalone_line_comment_moves_indented_marker() {
-        let document = explore_document("  % explanation");
+    fn standalone_line_comment_keeps_placement() {
+        let document = explore_document("  %explanation");
 
-        assert_eq!(document.render(), "%   explanation");
+        assert_eq!(document.render(), "  % explanation");
+    }
+
+    #[test]
+    fn inline_comment_ensures_space_after_marker() {
+        let document = explore_document("fact. %explanation");
+
+        assert_eq!(document.render(), "fact. % explanation");
+    }
+
+    #[test]
+    fn primitive_comments_render_without_contextual_placement() {
+        let document = explore_document("  %line\nfact. %inline");
+        let comments: Vec<_> = document
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Comment(comment) => match comment.as_ref() {
+                    Comment::Line(comment) => Some(comment.render()),
+                    Comment::Inline(comment) => Some(comment.render()),
+                    Comment::Vertical(_) | Comment::Block(_) => None,
+                },
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(comments, ["  % line", "% inline"]);
     }
 
     #[test]
