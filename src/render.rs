@@ -82,7 +82,11 @@ impl RenderBuffer {
 
     pub fn push_discovered_source(&mut self, source_line: usize, source: &str) {
         let source = without_comments(source);
-        self.push_block(source_line, source.trim());
+        self.push_code_block(source_line, source.trim());
+    }
+
+    pub fn push_code_block(&mut self, source_line: usize, source: &str) {
+        self.push_indented_code(source_line, source, 0);
     }
 
     pub fn push_block(&mut self, source_line: usize, text: impl AsRef<str>) {
@@ -93,10 +97,16 @@ impl RenderBuffer {
 
     pub fn push_clause(&mut self, source_line: usize, source: &str) {
         let source = without_comments(source);
+        self.push_indented_code(source_line, &source, 1);
+    }
+
+    fn push_indented_code(&mut self, source_line: usize, source: &str, base_depth: usize) {
+        let formatted = format_multiline_brackets(source);
+        let expanded_brackets = formatted != source;
         let mut delimiters = Vec::new();
         let mut quote = None;
         let mut block_comment = false;
-        for (offset, line) in source.lines().enumerate() {
+        for (offset, line) in formatted.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() {
                 continue;
@@ -110,8 +120,12 @@ impl RenderBuffer {
             };
             let depth = delimiters.len().saturating_sub(leading_closers);
             self.insert_line(
-                source_line + offset,
-                format!("{}{}", INDENT.repeat(depth + 1), line),
+                if expanded_brackets {
+                    source_line
+                } else {
+                    source_line + offset
+                },
+                format!("{}{}", INDENT.repeat(depth + base_depth), line),
             );
             scan_delimiters(line, &mut delimiters, &mut quote, &mut block_comment);
         }
@@ -250,6 +264,213 @@ impl RenderBuffer {
                 true
             }
         });
+    }
+}
+
+fn format_multiline_brackets(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let mut output = String::new();
+    let mut index = 0;
+    let mut quote = None;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !byte.is_ascii() {
+            let length = source[index..]
+                .chars()
+                .next()
+                .expect("non-ASCII byte begins a character")
+                .len_utf8();
+            output.push_str(&source[index..index + length]);
+            index += length;
+            continue;
+        }
+        if let Some(delimiter) = quote {
+            output.push(byte as char);
+            if byte == b'\\' {
+                if index + 1 < bytes.len() {
+                    let length = source[index + 1..]
+                        .chars()
+                        .next()
+                        .expect("escape has a following character")
+                        .len_utf8();
+                    output.push_str(&source[index + 1..index + 1 + length]);
+                    index += 1 + length;
+                    continue;
+                }
+            } else if byte == delimiter {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match byte {
+            b'\'' | b'"' | b'`' => {
+                quote = Some(byte);
+                output.push(byte as char);
+                index += 1;
+            }
+            b'(' | b'[' | b'{' => {
+                let Some(close) = matching_bracket(source, index) else {
+                    output.push(byte as char);
+                    index += 1;
+                    continue;
+                };
+                let inner = &source[index + 1..close];
+                let formatted_inner = format_multiline_brackets(inner);
+                output.push(byte as char);
+                if let Some(width) = multiline_bracket_width(inner) {
+                    let items = split_bracket_items(&formatted_inner);
+                    output.push('\n');
+                    for (row, chunk) in items.chunks(width).enumerate() {
+                        if row > 0 {
+                            output.push('\n');
+                        }
+                        output.push_str(
+                            &chunk
+                                .iter()
+                                .map(|item| item.trim())
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        );
+                        if (row + 1) * width < items.len() {
+                            output.push(',');
+                        }
+                    }
+                    output.push('\n');
+                } else {
+                    output.push_str(&formatted_inner);
+                }
+                output.push(matching_close(byte) as char);
+                index = close + 1;
+            }
+            _ => {
+                output.push(byte as char);
+                index += 1;
+            }
+        }
+    }
+    output
+}
+
+fn multiline_bracket_width(inner: &str) -> Option<usize> {
+    let newline = first_top_level_newline(inner)?;
+    let prefix = &inner[..newline];
+    if prefix.trim().is_empty() {
+        let content = &inner[newline + 1..];
+        let row_end = first_top_level_newline(content).unwrap_or(content.len());
+        return Some(items_before_newline(&content[..row_end]));
+    }
+    Some(items_before_newline(prefix))
+}
+
+fn items_before_newline(prefix: &str) -> usize {
+    let commas = top_level_commas(prefix);
+    let last_comma = commas.last().map_or(0, |index| index + 1);
+    let final_item = usize::from(!prefix[last_comma..].trim().is_empty());
+    (commas.len() + final_item).max(1)
+}
+
+fn first_top_level_newline(source: &str) -> Option<usize> {
+    scan_top_level(source, |index, byte| (byte == b'\n').then_some(index))
+}
+
+fn top_level_commas(source: &str) -> Vec<usize> {
+    let mut commas = Vec::new();
+    scan_top_level(source, |index, byte| {
+        if byte == b',' {
+            commas.push(index);
+        }
+        None::<()>
+    });
+    commas
+}
+
+fn split_bracket_items(source: &str) -> Vec<&str> {
+    let commas = top_level_commas(source);
+    let mut start = 0;
+    let mut items = Vec::new();
+    for comma in commas {
+        items.push(&source[start..comma]);
+        start = comma + 1;
+    }
+    items.push(&source[start..]);
+    items
+}
+
+fn scan_top_level<T>(source: &str, mut visit: impl FnMut(usize, u8) -> Option<T>) -> Option<T> {
+    let bytes = source.as_bytes();
+    let mut nesting = Vec::new();
+    let mut quote = None;
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if let Some(delimiter) = quote {
+            if byte == b'\\' {
+                index += usize::min(2, bytes.len() - index);
+                continue;
+            }
+            if byte == delimiter {
+                quote = None;
+            }
+        } else {
+            match byte {
+                b'\'' | b'"' | b'`' => quote = Some(byte),
+                b'(' | b'[' | b'{' => nesting.push(byte),
+                b')' | b']' | b'}' => {
+                    nesting.pop();
+                }
+                _ if nesting.is_empty() => {
+                    if let Some(result) = visit(index, byte) {
+                        return Some(result);
+                    }
+                }
+                _ => {}
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+fn matching_bracket(source: &str, opening: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let mut nesting = vec![bytes[opening]];
+    let mut quote = None;
+    let mut index = opening + 1;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if let Some(delimiter) = quote {
+            if byte == b'\\' {
+                index += usize::min(2, bytes.len() - index);
+                continue;
+            }
+            if byte == delimiter {
+                quote = None;
+            }
+        } else {
+            match byte {
+                b'\'' | b'"' | b'`' => quote = Some(byte),
+                b'(' | b'[' | b'{' => nesting.push(byte),
+                b')' | b']' | b'}' if matching_close(*nesting.last()?) == byte => {
+                    nesting.pop();
+                    if nesting.is_empty() {
+                        return Some(index);
+                    }
+                }
+                _ => {}
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+fn matching_close(opening: u8) -> u8 {
+    match opening {
+        b'(' => b')',
+        b'[' => b']',
+        b'{' => b'}',
+        _ => unreachable!("known opening bracket"),
     }
 }
 
@@ -466,6 +687,53 @@ mod tests {
     #[test]
     fn blank_line_runs_are_capped_at_two() {
         assert_eq!(render("% first\n\n\n\n% second"), "% first\n\n\n% second");
+    }
+
+    #[test]
+    fn multiline_brackets_in_terms_use_first_newline_as_row_width() {
+        assert_eq!(
+            render("value([\na,b,c\n])."),
+            "value([\n        a, b, c\n])."
+        );
+        assert_eq!(
+            render("value([a,\nb,c])."),
+            "value([\n        a,\n        b,\n        c\n])."
+        );
+        assert_eq!(
+            render("value([a,b,\nc,d,e])."),
+            "value([\n        a, b,\n        c, d,\n        e\n])."
+        );
+    }
+
+    #[test]
+    fn multiline_brackets_format_from_inner_to_outer() {
+        assert_eq!(
+            render("value([outer({a,\nb}), second,\nthird])."),
+            "value([\n        outer({\n                a,\n                b\n        }), second,\n        third\n])."
+        );
+    }
+
+    #[test]
+    fn multiline_brackets_apply_to_predicate_heads_and_clauses() {
+        assert_eq!(
+            render("head(a,\nb) :- body([one,\ntwo])."),
+            "head(\n    a,\n    b\n) :-\n    body([\n            one,\n            two\n    ])."
+        );
+    }
+
+    #[test]
+    fn multiline_brackets_preserve_utf8_term_content() {
+        assert_eq!(
+            render("value([zażółć,\ngęślą])."),
+            "value([\n        zażółć,\n        gęślą\n])."
+        );
+    }
+
+    #[test]
+    fn multiline_bracket_formatting_is_idempotent() {
+        let once = render("value([a,b,\nc,d,e]).");
+
+        assert_eq!(render(&once), once);
     }
 
     #[test]

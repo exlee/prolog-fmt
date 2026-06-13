@@ -53,7 +53,8 @@ next_state(S, Action) :-
     NextStep is S.step + 1,
     append(S.history, [Action], NewHistory),
                             NS = S.put_dict(
-  														#{step: NextStep, current: Action, history: NewHistory}
+  														#{step: NextStep,
+                current: Action, history: NewHistory}
                             ), state(NS).
     
     

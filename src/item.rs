@@ -1349,7 +1349,7 @@ impl RegularPredicate<'_> {
             buffer.push_discovered_source(self.span.start_line, self.source);
             return;
         }
-        buffer.push_block(self.span.start_line, format!("{} :-", self.head));
+        buffer.push_code_block(self.span.start_line, &format!("{} :-", self.head));
         compose_clauses(buffer, &self.clauses);
         buffer.append_to_last_line(".");
     }
@@ -1433,7 +1433,7 @@ fn render_chr_rule(
         buffer.push_discovered_source(span.start_line, source);
         return;
     }
-    buffer.push_block(span.start_line, format!("{head} {operator}"));
+    buffer.push_code_block(span.start_line, &format!("{head} {operator}"));
     compose_clauses(buffer, clauses);
     buffer.append_to_last_line(".");
 }
