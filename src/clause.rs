@@ -197,8 +197,8 @@ pub fn explore_document_with_options(source: &str, options: ExploreOptions) -> D
         .map(Arc::new)
         .collect();
     let (groups, comments) = std::thread::scope(|scope| {
-        let groups = scope.spawn(|| discover_groups(source, &clauses));
-        let comments = scope.spawn(|| find_comments(source));
+        let groups = scope.spawn(|| discover_groups(&clauses));
+        let comments = scope.spawn(|| find_comments(source, &clauses));
         (
             groups.join().expect("group discovery task failed"),
             comments.join().expect("comment discovery task failed"),
@@ -211,10 +211,7 @@ pub fn explore_document_with_options(source: &str, options: ExploreOptions) -> D
     Document { entries }
 }
 
-fn discover_groups<'source>(
-    source: &'source str,
-    clauses: &[ClauseRef<'source>],
-) -> Vec<Group<'source>> {
+fn discover_groups<'source>(clauses: &[ClauseRef<'source>]) -> Vec<Group<'source>> {
     let mut continuous = Vec::new();
     let mut index = 0;
     while index < clauses.len() {
@@ -225,7 +222,7 @@ fn discover_groups<'source>(
         let mut end = index + 1;
         while end < clauses.len()
             && clause_signature(&clauses[end]) == Some(signature)
-            && is_continuous(source, clauses[end - 1].span(), clauses[end].span())
+            && clauses[end].span().start_line <= clauses[end - 1].span().end_line + 1
         {
             end += 1;
         }
@@ -424,11 +421,62 @@ fn split_raw_clauses(source: &str, options: ExploreOptions) -> Vec<RawClause<'_>
     clauses
 }
 
-fn find_comments(source: &str) -> Vec<CommentRef<'_>> {
+fn find_comments<'source>(
+    source: &'source str,
+    clauses: &[ClauseRef<'source>],
+) -> Vec<CommentRef<'source>> {
+    let (mut line_comments, inline_comments) = std::thread::scope(|scope| {
+        let line_comments = scope.spawn(|| find_line_comments(source));
+        let inline_comments = scope.spawn(|| find_inline_comments(source, clauses));
+        (
+            line_comments.join().expect("line comment search failed"),
+            inline_comments
+                .join()
+                .expect("inline comment search failed"),
+        )
+    });
+    line_comments.extend(inline_comments);
+    line_comments.sort_by_key(|comment| comment.span().start);
+
+    let mut entities: Vec<_> = line_comments.iter().cloned().map(Arc::new).collect();
+    entities.extend(
+        discover_composite_comments(&line_comments)
+            .into_iter()
+            .map(Arc::new),
+    );
+    entities
+}
+
+fn find_line_comments(source: &str) -> Vec<Comment<'_>> {
+    scan_comments(source, 0, 1)
+        .into_iter()
+        .filter(|comment| matches!(comment, Comment::Line(_)))
+        .collect()
+}
+
+fn find_inline_comments<'source>(
+    source: &'source str,
+    clauses: &[ClauseRef<'source>],
+) -> Vec<Comment<'source>> {
+    clauses
+        .iter()
+        .flat_map(|clause| {
+            let span = clause.span();
+            let line_end = source[span.end..]
+                .find('\n')
+                .map_or(source.len(), |offset| span.end + offset);
+            scan_comments(&source[span.start..line_end], span.start, span.start_line)
+                .into_iter()
+                .filter(|comment| matches!(comment, Comment::Inline(_)))
+        })
+        .collect()
+}
+
+fn scan_comments(source: &str, offset: usize, first_line: usize) -> Vec<Comment<'_>> {
     let bytes = source.as_bytes();
     let mut comments = Vec::new();
     let mut index = 0;
-    let mut line = 1;
+    let mut line = first_line;
     let mut quote = None;
 
     while index < bytes.len() {
@@ -460,8 +508,8 @@ fn find_comments(source: &str) -> Vec<CommentRef<'_>> {
                     }
                     let comment_source = &source[start..index];
                     let span = Span {
-                        start,
-                        end: index,
+                        start: offset + start,
+                        end: offset + index,
                         start_line: line,
                         end_line: line,
                     };
@@ -495,8 +543,8 @@ fn find_comments(source: &str) -> Vec<CommentRef<'_>> {
                     comments.push(Comment::Line(Arc::new(LineComment {
                         source: &source[start..index],
                         span: Span {
-                            start,
-                            end: index,
+                            start: offset + start,
+                            end: offset + index,
                             start_line,
                             end_line: line,
                         },
@@ -511,13 +559,7 @@ fn find_comments(source: &str) -> Vec<CommentRef<'_>> {
         }
         index += 1;
     }
-    let mut entities: Vec<_> = comments.iter().cloned().map(Arc::new).collect();
-    entities.extend(
-        discover_composite_comments(&comments)
-            .into_iter()
-            .map(Arc::new),
-    );
-    entities
+    comments
 }
 
 fn discover_composite_comments<'source>(comments: &[Comment<'source>]) -> Vec<Comment<'source>> {
@@ -636,19 +678,6 @@ fn clause_signature<'source>(clause: &Clause<'source>) -> Option<FactSignature<'
         }
         _ => None,
     }
-}
-
-fn is_continuous(source: &str, left: Span, right: Span) -> bool {
-    let between = &source[left.end..right.start];
-    !between.contains('%')
-        && !between.contains("/*")
-        && !between
-            .split('\n')
-            .skip(1)
-            .take_while(|line| line.trim().is_empty())
-            .skip(1)
-            .next()
-            .is_some()
 }
 
 fn count_arguments(arguments: &str) -> usize {
@@ -928,6 +957,29 @@ mod tests {
                 .iter()
                 .any(|entry| matches!(entry, Entry::Group(Group::Continuous(_))))
         );
+    }
+
+    #[test]
+    fn trailing_inline_comments_do_not_split_fact_group() {
+        let source = (1..=9)
+            .map(|number| format!("anon_page(page_{number}). % /{number}\n"))
+            .collect::<String>();
+        let document = explore_document(&source);
+
+        let group = document.entries.iter().find_map(|entry| match entry {
+            Entry::Group(Group::Continuous(group)) => Some(group),
+            _ => None,
+        });
+        let vertical = document.entries.iter().find_map(|entry| match entry {
+            Entry::Comment(comment) => match comment.as_ref() {
+                Comment::Vertical(comment) => Some(comment),
+                _ => None,
+            },
+            _ => None,
+        });
+
+        assert_eq!(group.expect("continuous fact group").clauses.len(), 9);
+        assert_eq!(vertical.expect("vertical inline comment").comments.len(), 9);
     }
 
     #[test]
