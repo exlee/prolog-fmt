@@ -154,12 +154,14 @@ fn print_comment(
     let span = comment.span();
     writeln!(
         output,
-        "\n--- entry {}: {} comment (lines {}-{}) ---\n{}",
+        "\n--- entry {}: {} comment (lines {}-{}) ---{}",
         index + 1,
         comment.label(),
         span.start_line,
         span.end_line,
-        comment.source()
+        comment
+            .source()
+            .map_or_else(String::new, |source| format!("\n{source}"))
     )
     .map_err(|error| error.to_string())
 }

@@ -14,6 +14,8 @@ pub struct Document<'source> {
 pub type ClauseRef<'source> = Arc<Clause<'source>>;
 pub type CommentRef<'source> = Arc<Comment<'source>>;
 pub type ContinuousGroupRef<'source> = Arc<ContinuousGroup<'source>>;
+pub type InlineCommentRef<'source> = Arc<InlineComment<'source>>;
+pub type LineCommentRef<'source> = Arc<LineComment<'source>>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Entry<'source> {
@@ -38,17 +40,22 @@ pub struct SplitGroup<'source> {
     pub groups: Vec<ContinuousGroupRef<'source>>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Comment<'source> {
     Vertical(VerticalComment<'source>),
-    Inline(InlineComment<'source>),
-    Line(LineComment<'source>),
+    Block(BlockComment<'source>),
+    Inline(InlineCommentRef<'source>),
+    Line(LineCommentRef<'source>),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerticalComment<'source> {
-    pub source: &'source str,
-    pub span: Span,
+    pub comments: Vec<InlineCommentRef<'source>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockComment<'source> {
+    pub comments: Vec<LineCommentRef<'source>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -170,12 +177,7 @@ pub fn explore_document(source: &str) -> Document<'_> {
             .into_iter()
             .map(Entry::Group),
     );
-    entries.extend(
-        find_comments(source)
-            .into_iter()
-            .map(Arc::new)
-            .map(Entry::Comment),
-    );
+    entries.extend(find_comments(source).into_iter().map(Entry::Comment));
     entries.sort_by_key(Entry::start);
     Document { entries }
 }
@@ -381,7 +383,7 @@ fn split_raw_clauses(source: &str) -> Vec<RawClause<'_>> {
     clauses
 }
 
-fn find_comments(source: &str) -> Vec<Comment<'_>> {
+fn find_comments(source: &str) -> Vec<CommentRef<'_>> {
     let bytes = source.as_bytes();
     let mut comments = Vec::new();
     let mut index = 0;
@@ -423,17 +425,15 @@ fn find_comments(source: &str) -> Vec<Comment<'_>> {
                         end_line: line,
                     };
                     comments.push(if inline {
-                        let comment = Comment::Inline(InlineComment {
+                        Comment::Inline(Arc::new(InlineComment {
                             source: comment_source,
                             span,
-                        });
-                        comment
+                        }))
                     } else {
-                        let comment = Comment::Line(LineComment {
+                        Comment::Line(Arc::new(LineComment {
                             source: comment_source,
                             span,
-                        });
-                        comment
+                        }))
                     });
                     continue;
                 }
@@ -451,7 +451,7 @@ fn find_comments(source: &str) -> Vec<Comment<'_>> {
                         }
                         index += 1;
                     }
-                    comments.push(Comment::Vertical(VerticalComment {
+                    comments.push(Comment::Line(Arc::new(LineComment {
                         source: &source[start..index],
                         span: Span {
                             start,
@@ -459,7 +459,7 @@ fn find_comments(source: &str) -> Vec<Comment<'_>> {
                             start_line,
                             end_line: line,
                         },
-                    }));
+                    })));
                     continue;
                 }
                 _ => {}
@@ -470,7 +470,52 @@ fn find_comments(source: &str) -> Vec<Comment<'_>> {
         }
         index += 1;
     }
-    comments
+    let mut entities: Vec<_> = comments.iter().cloned().map(Arc::new).collect();
+    entities.extend(
+        discover_composite_comments(&comments)
+            .into_iter()
+            .map(Arc::new),
+    );
+    entities
+}
+
+fn discover_composite_comments<'source>(comments: &[Comment<'source>]) -> Vec<Comment<'source>> {
+    let mut composites = Vec::new();
+    let mut index = 0;
+    while index < comments.len() {
+        match &comments[index] {
+            Comment::Inline(_) => {
+                let mut members = Vec::new();
+                let mut expected_line = comments[index].span().start_line;
+                while let Some(Comment::Inline(comment)) = comments.get(index)
+                    && comment.span.start_line == expected_line
+                {
+                    members.push(Arc::clone(comment));
+                    expected_line += 1;
+                    index += 1;
+                }
+                if members.len() >= 2 {
+                    composites.push(Comment::Vertical(VerticalComment { comments: members }));
+                }
+            }
+            Comment::Line(_) => {
+                let mut members = Vec::new();
+                let mut expected_line = comments[index].span().start_line;
+                while let Some(Comment::Line(comment)) = comments.get(index)
+                    && comment.span.start_line == expected_line
+                {
+                    members.push(Arc::clone(comment));
+                    expected_line += 1;
+                    index += 1;
+                }
+                if members.len() >= 2 {
+                    composites.push(Comment::Block(BlockComment { comments: members }));
+                }
+            }
+            Comment::Vertical(_) | Comment::Block(_) => index += 1,
+        }
+    }
+    composites
 }
 
 fn classify_broad(source: &str) -> BroadClause {
@@ -716,25 +761,46 @@ impl Comment<'_> {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Vertical(_) => "vertical",
+            Self::Block(_) => "block",
             Self::Inline(_) => "inline",
             Self::Line(_) => "line",
         }
     }
 
-    pub fn source(&self) -> &str {
+    pub fn source(&self) -> Option<&str> {
         match self {
-            Self::Vertical(value) => value.source,
-            Self::Inline(value) => value.source,
-            Self::Line(value) => value.source,
+            Self::Vertical(_) | Self::Block(_) => None,
+            Self::Inline(value) => Some(value.source),
+            Self::Line(value) => Some(value.source),
         }
     }
 
     pub fn span(&self) -> Span {
         match self {
-            Self::Vertical(value) => value.span,
+            Self::Vertical(value) => merge_spans(
+                value
+                    .comments
+                    .first()
+                    .expect("vertical comment member")
+                    .span,
+                value.comments.last().expect("vertical comment member").span,
+            ),
+            Self::Block(value) => merge_spans(
+                value.comments.first().expect("block comment member").span,
+                value.comments.last().expect("block comment member").span,
+            ),
             Self::Inline(value) => value.span,
             Self::Line(value) => value.span,
         }
+    }
+}
+
+fn merge_spans(first: Span, last: Span) -> Span {
+    Span {
+        start: first.start,
+        end: last.end,
+        start_line: first.start_line,
+        end_line: last.end_line,
     }
 }
 
@@ -850,7 +916,30 @@ mod tests {
             })
             .collect();
 
-        assert_eq!(labels, ["line", "inline", "vertical"]);
+        assert_eq!(labels, ["line", "inline", "line"]);
+    }
+
+    #[test]
+    fn composite_comments_reference_primitive_comments() {
+        let document = explore_document("a. % first\nb. % second\n% line one\n% line two\n");
+
+        let vertical = document.entries.iter().find_map(|entry| match entry {
+            Entry::Comment(comment) => match comment.as_ref() {
+                Comment::Vertical(comment) => Some(comment),
+                _ => None,
+            },
+            _ => None,
+        });
+        let block = document.entries.iter().find_map(|entry| match entry {
+            Entry::Comment(comment) => match comment.as_ref() {
+                Comment::Block(comment) => Some(comment),
+                _ => None,
+            },
+            _ => None,
+        });
+
+        assert_eq!(vertical.expect("vertical comment").comments.len(), 2);
+        assert_eq!(block.expect("block comment").comments.len(), 2);
     }
 
     #[test]
