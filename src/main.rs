@@ -44,7 +44,7 @@ fn run() -> Result<(), String> {
 
     let clauses = split_clauses(&source);
     if args.debug {
-        print_debug(&clauses)?;
+        return print_debug(&clauses);
     }
 
     if args.write {
