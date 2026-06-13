@@ -4,13 +4,17 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::clause::{Clause, Comment, Document, Entry, Group, explore_document};
+use crate::clause::{
+    Clause, Comment, Document, Entry, ExploreOptions, Group, explore_document_with_options,
+    explore_document,
+};
 
 #[derive(Debug, Default)]
 struct Args {
     input: Option<PathBuf>,
     write: bool,
     debug: bool,
+    swi: bool,
 }
 
 pub async fn main() -> ExitCode {
@@ -38,7 +42,8 @@ async fn run() -> Result<(), String> {
     };
 
     if args.debug {
-        let debug = tokio::task::spawn_blocking(move || render_debug(&source))
+        let options = ExploreOptions { swi: args.swi };
+        let debug = tokio::task::spawn_blocking(move || render_debug(&source, options))
             .await
             .map_err(|error| format!("analysis task failed: {error}"))??;
         return io::stderr()
@@ -69,9 +74,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         match arg.as_str() {
             "-w" | "--write" => parsed.write = true,
             "-d" | "--debug" => parsed.debug = true,
+            "--swi" => parsed.swi = true,
             "-h" | "--help" => {
                 println!(
-                    "Usage: prolog-fmt [OPTIONS] [FILE]\n\nOptions:\n  -w, --write  Write result to FILE\n  -d, --debug  Show detected clauses\n  -h, --help   Print help"
+                    "Usage: prolog-fmt [OPTIONS] [FILE]\n\nOptions:\n  -w, --write  Write result to FILE\n  -d, --debug  Show detected clauses\n      --swi    Enable SWI-Prolog extensions\n  -h, --help   Print help"
                 );
                 std::process::exit(0);
             }
@@ -90,8 +96,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     Ok(parsed)
 }
 
-fn render_debug(source: &str) -> Result<String, String> {
-    let document = explore_document(source);
+fn render_debug(source: &str, options: ExploreOptions) -> Result<String, String> {
+    let document = if options == ExploreOptions::default() {
+        explore_document(source)
+    } else {
+        explore_document_with_options(source, options)
+    };
     let mut output = Vec::new();
 
     print_document(&mut output, &document)?;
@@ -172,10 +182,17 @@ mod tests {
 
     #[test]
     fn parses_cli_flags_and_file() {
-        let args = parse_args(["-d".into(), "input.pl".into(), "--write".into()]).unwrap();
+        let args = parse_args([
+            "-d".into(),
+            "input.pl".into(),
+            "--write".into(),
+            "--swi".into(),
+        ])
+        .unwrap();
 
         assert!(args.debug);
         assert!(args.write);
+        assert!(args.swi);
         assert_eq!(args.input, Some(PathBuf::from("input.pl")));
     }
 }

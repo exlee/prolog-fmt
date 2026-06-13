@@ -11,6 +11,11 @@ pub struct Document<'source> {
     pub entries: Vec<Entry<'source>>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExploreOptions {
+    pub swi: bool,
+}
+
 pub type ClauseRef<'source> = Arc<Clause<'source>>;
 pub type CommentRef<'source> = Arc<Comment<'source>>;
 pub type ContinuousGroupRef<'source> = Arc<ContinuousGroup<'source>>;
@@ -76,6 +81,7 @@ pub enum Clause<'source> {
     Predicate(Predicate<'source>),
     Query(Query<'source>),
     Initialization(Initialization<'source>),
+    Macro(MacroClause<'source>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -91,6 +97,7 @@ pub enum Predicate<'source> {
     Regular(RegularPredicate<'source>),
     DCG(DCGPredicate<'source>),
     CHR(CHRPredicate<'source>),
+    Macro(MacroPredicate<'source>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -142,12 +149,26 @@ pub struct Initialization<'source> {
     pub span: Span,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct MacroClause<'source> {
+    pub source: &'source str,
+    pub span: Span,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct MacroPredicate<'source> {
+    pub source: &'source str,
+    pub span: Span,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BroadClause {
     Fact,
     Predicate,
+    MacroPredicate,
     Query,
     Initialization,
+    Macro,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,7 +185,11 @@ struct FactSignature<'source> {
 }
 
 pub fn explore_document(source: &str) -> Document<'_> {
-    let raw_clauses = split_raw_clauses(source);
+    explore_document_with_options(source, ExploreOptions::default())
+}
+
+pub fn explore_document_with_options(source: &str, options: ExploreOptions) -> Document<'_> {
+    let raw_clauses = split_raw_clauses(source, options);
     let clauses: Vec<_> = raw_clauses
         .iter()
         .copied()
@@ -240,11 +265,19 @@ fn explore_clause(raw: RawClause<'_>) -> Clause<'_> {
             })
         }
         BroadClause::Predicate => Clause::Predicate(explore_predicate(raw)),
+        BroadClause::MacroPredicate => Clause::Predicate(Predicate::Macro(MacroPredicate {
+            source: raw.source,
+            span: raw.span,
+        })),
         BroadClause::Query => Clause::Query(Query {
             source: raw.source,
             span: raw.span,
         }),
         BroadClause::Initialization => Clause::Initialization(Initialization {
+            source: raw.source,
+            span: raw.span,
+        }),
+        BroadClause::Macro => Clause::Macro(MacroClause {
             source: raw.source,
             span: raw.span,
         }),
@@ -283,7 +316,7 @@ fn explore_predicate(raw: RawClause<'_>) -> Predicate<'_> {
     }
 }
 
-fn split_raw_clauses(source: &str) -> Vec<RawClause<'_>> {
+fn split_raw_clauses(source: &str, options: ExploreOptions) -> Vec<RawClause<'_>> {
     let bytes = source.as_bytes();
     let mut clauses = Vec::new();
     let mut start = None;
@@ -351,7 +384,7 @@ fn split_raw_clauses(source: &str) -> Vec<RawClause<'_>> {
                                 start_line,
                                 end_line: line,
                             },
-                            broad: classify_broad(clause_source),
+                            broad: classify_broad(clause_source, options),
                         });
                     }
                     start = None;
@@ -377,7 +410,7 @@ fn split_raw_clauses(source: &str) -> Vec<RawClause<'_>> {
                 start_line,
                 end_line: line,
             },
-            broad: classify_broad(clause_source),
+            broad: classify_broad(clause_source, options),
         });
     }
     clauses
@@ -518,9 +551,15 @@ fn discover_composite_comments<'source>(comments: &[Comment<'source>]) -> Vec<Co
     composites
 }
 
-fn classify_broad(source: &str) -> BroadClause {
+fn classify_broad(source: &str, options: ExploreOptions) -> BroadClause {
     let significant = significant_top_level(source);
-    if significant.starts_with(b"?-") {
+    if options.swi && source.trim_start().starts_with("#define") {
+        if contains_operator(&significant, b":-") {
+            BroadClause::MacroPredicate
+        } else {
+            BroadClause::Macro
+        }
+    } else if significant.starts_with(b"?-") {
         BroadClause::Query
     } else if significant.starts_with(b":-") {
         BroadClause::Initialization
@@ -725,8 +764,10 @@ impl<'source> Clause<'source> {
                 "simplification CHR rule"
             }
             Self::Predicate(Predicate::CHR(CHRPredicate::Simpagation(_))) => "simpagation CHR rule",
+            Self::Predicate(Predicate::Macro(_)) => "macro predicate",
             Self::Query(_) => "query",
             Self::Initialization(_) => "initialization",
+            Self::Macro(_) => "macro clause",
         }
     }
 
@@ -738,8 +779,10 @@ impl<'source> Clause<'source> {
             Self::Predicate(Predicate::CHR(CHRPredicate::OneSided(value))) => value.source,
             Self::Predicate(Predicate::CHR(CHRPredicate::Simplification(value))) => value.source,
             Self::Predicate(Predicate::CHR(CHRPredicate::Simpagation(value))) => value.source,
+            Self::Predicate(Predicate::Macro(value)) => value.source,
             Self::Query(value) => value.source,
             Self::Initialization(value) => value.source,
+            Self::Macro(value) => value.source,
         }
     }
 
@@ -751,8 +794,10 @@ impl<'source> Clause<'source> {
             Self::Predicate(Predicate::CHR(CHRPredicate::OneSided(value))) => value.span,
             Self::Predicate(Predicate::CHR(CHRPredicate::Simplification(value))) => value.span,
             Self::Predicate(Predicate::CHR(CHRPredicate::Simpagation(value))) => value.span,
+            Self::Predicate(Predicate::Macro(value)) => value.span,
             Self::Query(value) => value.span,
             Self::Initialization(value) => value.span,
+            Self::Macro(value) => value.span,
         }
     }
 }
@@ -965,6 +1010,27 @@ mod tests {
         };
 
         assert_eq!((fact.name, fact.arity), ("person", 2));
+    }
+
+    #[test]
+    fn discovers_macros_only_with_swi_option() {
+        let source = "#define(value, out).\n#define(next(X), Out) :- succ(X, Out).";
+        let regular = explore_document(source);
+        let swi = explore_document_with_options(source, ExploreOptions { swi: true });
+
+        assert!(regular.entries.iter().all(|entry| !matches!(
+            entry,
+            Entry::Clause(clause)
+                if matches!(clause.as_ref(), Clause::Macro(_) | Clause::Predicate(Predicate::Macro(_)))
+        )));
+        assert!(swi.entries.iter().any(
+            |entry| matches!(entry, Entry::Clause(clause) if matches!(clause.as_ref(), Clause::Macro(_)))
+        ));
+        assert!(swi.entries.iter().any(|entry| matches!(
+            entry,
+            Entry::Clause(clause)
+                if matches!(clause.as_ref(), Clause::Predicate(Predicate::Macro(_)))
+        )));
     }
 }
 use std::sync::Arc;
