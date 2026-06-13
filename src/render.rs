@@ -86,7 +86,7 @@ impl RenderBuffer {
     }
 
     pub fn push_code_block(&mut self, source_line: usize, source: &str) {
-        self.push_indented_code(source_line, source, 0);
+        self.push_indented_code(source_line, source, 0, false);
     }
 
     pub fn push_block(&mut self, source_line: usize, text: impl AsRef<str>) {
@@ -97,16 +97,32 @@ impl RenderBuffer {
 
     pub fn push_clause(&mut self, source_line: usize, source: &str) {
         let source = without_comments(source);
-        self.push_indented_code(source_line, &source, 1);
+        self.push_indented_code(source_line, &source, 1, false);
     }
 
-    fn push_indented_code(&mut self, source_line: usize, source: &str, base_depth: usize) {
+    pub fn push_aligned_clause(&mut self, source_line: usize, source: &str) {
+        let source = without_comments(source);
+        self.push_indented_code(source_line, &source, 1, true);
+    }
+
+    fn push_indented_code(
+        &mut self,
+        source_line: usize,
+        source: &str,
+        base_depth: usize,
+        preserve_alignment: bool,
+    ) {
         let formatted = format_multiline_brackets(source);
         let expanded_brackets = formatted != source;
         let mut delimiters = Vec::new();
         let mut quote = None;
         let mut block_comment = false;
         for (offset, line) in formatted.lines().enumerate() {
+            let alignment = if preserve_alignment {
+                line.len() - line.trim_start().len()
+            } else {
+                0
+            };
             let line = line.trim();
             if line.is_empty() {
                 continue;
@@ -125,7 +141,12 @@ impl RenderBuffer {
                 } else {
                     source_line + offset
                 },
-                format!("{}{}", INDENT.repeat(depth + base_depth), line),
+                format!(
+                    "{}{}{}",
+                    INDENT.repeat(depth + base_depth),
+                    " ".repeat(alignment),
+                    line
+                ),
             );
             scan_delimiters(line, &mut delimiters, &mut quote, &mut block_comment);
         }

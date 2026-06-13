@@ -117,6 +117,7 @@ pub struct Clause<'source> {
     pub span: Span,
     pub following: Option<ClauseOperator>,
     pub conditional: Option<ConditionalClause<'source>>,
+    pub disjunction: Option<DisjunctionClause>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -125,6 +126,11 @@ pub struct ConditionalClause<'source> {
     pub then_branch: &'source str,
     pub else_branch: &'source str,
     pub multiline: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct DisjunctionClause {
+    pub rendered: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -449,6 +455,9 @@ fn split_predicate_clauses<'source>(
         find_top_level_operator(raw.source, predicate_operator)? + predicate_operator.len();
     let body_end = raw.source.trim_end().strip_suffix('.')?.len();
     let body = &raw.source[body_start..body_end];
+    if let Some(clause) = make_multiline_disjunction_clause(raw, body_start, body) {
+        return Some(vec![clause]);
+    }
     let mut clauses = Vec::new();
     let mut nesting = Vec::new();
     let mut quote = None;
@@ -599,6 +608,7 @@ fn make_clause<'source>(
         source: &body[start..end],
         following,
         conditional: None,
+        disjunction: None,
         span: Span {
             start: absolute_start,
             end: absolute_end,
@@ -649,6 +659,7 @@ fn make_conditional_clause<'source>(
                     .trim_start_matches([' ', '\t'])
                     .starts_with('\n'),
         }),
+        disjunction: None,
         span: Span {
             start: absolute_start,
             end: absolute_end,
@@ -664,6 +675,136 @@ fn make_conditional_clause<'source>(
                     .count(),
         },
     }))
+}
+
+fn make_multiline_disjunction_clause<'source>(
+    raw: RawItem<'source>,
+    body_start: usize,
+    body: &'source str,
+) -> Option<ClauseRef<'source>> {
+    if find_top_level_operator(body, b"->").is_some() {
+        return None;
+    }
+    let separators = top_level_separators(body)?;
+    let first_semicolon = separators
+        .iter()
+        .position(|(_, separator)| *separator == b';')?;
+    if !separators
+        .iter()
+        .filter(|(_, separator)| *separator == b';')
+        .any(|(index, _)| body[..*index].trim_end_matches([' ', '\t']).ends_with('\n'))
+    {
+        return None;
+    }
+
+    let first_semicolon_index = separators[first_semicolon].0;
+    let prefix = body[..first_semicolon_index].trim();
+    let alignment = prefix
+        .rfind(',')
+        .map_or(0, |comma| prefix[..=comma].chars().count() + 1);
+    let mut branches = Vec::new();
+    let mut branch_start = first_semicolon_index + 1;
+    let mut final_semicolon = first_semicolon_index;
+    for (index, separator) in separators.iter().skip(first_semicolon + 1) {
+        if *separator == b';' {
+            branches.push(body[branch_start..*index].trim());
+            branch_start = index + 1;
+            final_semicolon = *index;
+        } else {
+            break;
+        }
+    }
+    let tail_start = separators
+        .iter()
+        .find(|(index, separator)| *index > final_semicolon && *separator == b',')
+        .map(|(index, _)| *index);
+    let final_branch_end = tail_start.unwrap_or(body.len());
+    branches.push(body[branch_start..final_branch_end].trim());
+
+    let mut rendered = prefix.to_owned();
+    for (index, branch) in branches.iter().enumerate() {
+        rendered.push('\n');
+        rendered.push_str(&" ".repeat(alignment));
+        rendered.push_str("; ");
+        rendered.push_str(branch);
+        if index + 1 == branches.len() && tail_start.is_some() {
+            rendered.push(',');
+        }
+    }
+
+    if let Some(tail_start) = tail_start {
+        let tail = &body[tail_start + 1..];
+        let mut row = String::new();
+        for segment in tail.split_inclusive(',') {
+            let starts_new_row = segment.trim_start_matches([' ', '\t']).starts_with('\n');
+            if starts_new_row && !row.is_empty() {
+                rendered.push('\n');
+                rendered.push_str(&" ".repeat(alignment));
+                rendered.push_str(row.trim());
+                row.clear();
+            }
+            if !row.is_empty() {
+                row.push(' ');
+            }
+            row.push_str(segment.trim());
+        }
+        if !row.is_empty() {
+            rendered.push('\n');
+            rendered.push_str(&" ".repeat(alignment));
+            rendered.push_str(row.trim());
+        }
+    }
+
+    let source = body.trim();
+    let source_start = body.find(source)?;
+    Some(Arc::new(Clause {
+        source,
+        following: None,
+        conditional: None,
+        disjunction: Some(DisjunctionClause { rendered }),
+        span: Span {
+            start: raw.span.start + body_start + source_start,
+            end: raw.span.start + body_start + source_start + source.len(),
+            start_line: raw.span.start_line
+                + raw.source[..body_start + source_start]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count(),
+            end_line: raw.span.end_line,
+        },
+    }))
+}
+
+fn top_level_separators(source: &str) -> Option<Vec<(usize, u8)>> {
+    let bytes = source.as_bytes();
+    let mut separators = Vec::new();
+    let mut nesting = Vec::new();
+    let mut quote = None;
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if let Some(delimiter) = quote {
+            if byte == b'\\' {
+                index += usize::min(2, bytes.len() - index);
+                continue;
+            }
+            if byte == delimiter {
+                quote = None;
+            }
+        } else {
+            match byte {
+                b'\'' | b'"' | b'`' => quote = Some(byte),
+                b'(' | b'[' | b'{' => nesting.push(byte),
+                b')' | b']' | b'}' => {
+                    nesting.pop()?;
+                }
+                b',' | b';' if nesting.is_empty() => separators.push((index, byte)),
+                _ => {}
+            }
+        }
+        index += 1;
+    }
+    (quote.is_none() && nesting.is_empty()).then_some(separators)
 }
 
 fn find_top_level_operator(source: &str, operator: &[u8]) -> Option<usize> {
@@ -1447,6 +1588,9 @@ impl RegularPredicate<'_> {
 
 impl Clause<'_> {
     pub fn render(&self) -> String {
+        if let Some(disjunction) = &self.disjunction {
+            return disjunction.rendered.clone();
+        }
         let Some(conditional) = &self.conditional else {
             return self.source.to_owned();
         };
@@ -1542,7 +1686,11 @@ fn render_chr_rule(
 
 fn compose_clauses(buffer: &mut RenderBuffer, clauses: &[ClauseRef<'_>]) {
     for clause in clauses {
-        buffer.push_clause(clause.span.start_line, &clause.render());
+        if clause.disjunction.is_some() {
+            buffer.push_aligned_clause(clause.span.start_line, &clause.render());
+        } else {
+            buffer.push_clause(clause.span.start_line, &clause.render());
+        }
         if let Some(operator) = clause.following {
             buffer.append_to_last_line(operator.render());
         }
@@ -2036,6 +2184,37 @@ mod tests {
                 .multiline
         );
         let rendered = multiline.render();
+        assert_eq!(explore_document(&rendered).render(), rendered);
+    }
+
+    #[test]
+    fn multiline_disjunction_is_one_clause_and_aligns_from_user_breaks() {
+        let first = explore_document("test :- hello, one\n; two ; three ; four, end, is, near.");
+        let second = explore_document("test :- hello, one ; two\n; three\n; four, end.");
+        let trailing =
+            explore_document("test :- hello, one ; two\n; three\n; four, end,\nis, near.");
+
+        assert_eq!(
+            first.render(),
+            "test :-\n    hello, one\n           ; two\n           ; three\n           ; four,\n           end, is, near."
+        );
+        assert_eq!(
+            second.render(),
+            "test :-\n    hello, one\n           ; two\n           ; three\n           ; four,\n           end."
+        );
+        assert_eq!(
+            trailing.render(),
+            "test :-\n    hello, one\n           ; two\n           ; three\n           ; four,\n           end,\n           is, near."
+        );
+        let Entry::Item(item) = &first.entries[0] else {
+            panic!("expected item")
+        };
+        let Item::Predicate(Predicate::Regular(predicate)) = item.as_ref() else {
+            panic!("expected regular predicate")
+        };
+        assert_eq!(predicate.clauses.len(), 1);
+        assert!(predicate.clauses[0].disjunction.is_some());
+        let rendered = trailing.render();
         assert_eq!(explore_document(&rendered).render(), rendered);
     }
 

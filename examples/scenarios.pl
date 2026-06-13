@@ -70,3 +70,5 @@ main(_) :- ST = #{
 test :- true
         -> true ;  false.
            
+test2 :- a ;
+         b ; c ; d ; e, f, g.
