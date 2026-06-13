@@ -6,7 +6,6 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use crate::app_state::AppState;
-use crate::formatter::format_document;
 use crate::item::{
     CHRPredicate, Comment, Document, Entry, ExploreOptions, Group, Item, Predicate,
     explore_document, explore_document_with_options,
@@ -58,7 +57,7 @@ async fn run() -> Result<(), String> {
     let options = ExploreOptions { swi: args.swi };
     let formatted = tokio::task::spawn_blocking(move || {
         let document = explore_document_with_options(&source, options, &state);
-        format_document(&source, &document)
+        document.render()
     })
     .await
     .map_err(|error| format!("formatting task failed: {error}"))?;

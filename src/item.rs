@@ -105,6 +105,7 @@ pub enum Predicate<'source> {
 pub struct RegularPredicate<'source> {
     pub source: &'source str,
     pub span: Span,
+    pub head: &'source str,
     pub clauses: Vec<ClauseRef<'source>>,
     pub tainted: bool,
 }
@@ -113,6 +114,14 @@ pub struct RegularPredicate<'source> {
 pub struct Clause<'source> {
     pub source: &'source str,
     pub span: Span,
+    pub following: Option<ClauseOperator>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClauseOperator {
+    Conjunction,
+    Disjunction,
+    IfThen,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -330,10 +339,12 @@ fn explore_predicate<'source>(raw: RawItem<'source>, _state: &AppState) -> Predi
             }))
         }
     } else {
-        let clauses = split_regular_predicate(raw);
+        let body_start = find_top_level_operator(raw.source, b":-");
+        let clauses = body_start.and_then(|_| split_regular_predicate(raw));
         Predicate::Regular(RegularPredicate {
             source: raw.source,
             span: raw.span,
+            head: body_start.map_or(raw.source, |start| raw.source[..start].trim()),
             tainted: clauses.is_none(),
             clauses: clauses.unwrap_or_default(),
         })
@@ -403,11 +414,30 @@ fn split_regular_predicate(raw: RawItem<'_>) -> Option<Vec<ClauseRef<'_>>> {
                 }
             }
             b',' | b';' if nesting.is_empty() => {
-                clauses.push(make_clause(raw, body_start, body, clause_start, index)?);
+                let operator = if byte == b',' {
+                    ClauseOperator::Conjunction
+                } else {
+                    ClauseOperator::Disjunction
+                };
+                clauses.push(make_clause(
+                    raw,
+                    body_start,
+                    body,
+                    clause_start,
+                    index,
+                    Some(operator),
+                )?);
                 clause_start = index + 1;
             }
             b'-' if nesting.is_empty() && bytes.get(index + 1) == Some(&b'>') => {
-                clauses.push(make_clause(raw, body_start, body, clause_start, index)?);
+                clauses.push(make_clause(
+                    raw,
+                    body_start,
+                    body,
+                    clause_start,
+                    index,
+                    Some(ClauseOperator::IfThen),
+                )?);
                 clause_start = index + 2;
                 index += 1;
             }
@@ -425,6 +455,7 @@ fn split_regular_predicate(raw: RawItem<'_>) -> Option<Vec<ClauseRef<'_>>> {
         body,
         clause_start,
         body.len(),
+        None,
     )?);
     Some(clauses)
 }
@@ -435,6 +466,7 @@ fn make_clause<'source>(
     body: &'source str,
     start: usize,
     end: usize,
+    following: Option<ClauseOperator>,
 ) -> Option<ClauseRef<'source>> {
     let segment = &body[start..end];
     let leading = segment.len() - segment.trim_start().len();
@@ -448,6 +480,7 @@ fn make_clause<'source>(
     let absolute_end = raw.span.start + body_start + end;
     Some(Arc::new(Clause {
         source: &body[start..end],
+        following,
         span: Span {
             start: absolute_start,
             end: absolute_end,
@@ -975,6 +1008,193 @@ fn is_graphic_token_char(byte: u8) -> bool {
     )
 }
 
+impl Document<'_> {
+    pub fn render(&self) -> String {
+        let mut entries: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|entry| match entry {
+                Entry::Item(_) => true,
+                Entry::Comment(comment) => {
+                    matches!(comment.as_ref(), Comment::Inline(_) | Comment::Line(_))
+                }
+                Entry::Group(_) => false,
+            })
+            .collect();
+        entries.sort_by_key(|entry| entry.start());
+
+        let mut buffer = RenderBuffer::default();
+        for entry in entries {
+            match entry {
+                Entry::Item(item) => item.render(&mut buffer),
+                Entry::Comment(comment) => comment.render(&mut buffer),
+                Entry::Group(_) => {}
+            }
+        }
+        buffer.finish()
+    }
+}
+
+impl Item<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        match self {
+            Self::Fact(value) => value.render(buffer),
+            Self::Predicate(value) => value.render(buffer),
+            Self::Query(value) => value.render(buffer),
+            Self::Initialization(value) => value.render(buffer),
+            Self::Macro(value) => value.render(buffer),
+        }
+    }
+}
+
+impl Fact<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        buffer.push_discovered_source(self.span.start_line, self.source);
+    }
+}
+
+impl Predicate<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        match self {
+            Self::Regular(value) => value.render(buffer),
+            Self::DCG(value) => value.render(buffer),
+            Self::CHR(value) => value.render(buffer),
+            Self::Macro(value) => value.render(buffer),
+        }
+    }
+}
+
+impl RegularPredicate<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        if self.tainted {
+            buffer.push_discovered_source(self.span.start_line, self.source);
+            return;
+        }
+        buffer.push_block(self.span.start_line, format!("{} :-", self.head));
+        for clause in &self.clauses {
+            clause.render(buffer);
+        }
+        buffer.append_to_last_line(".");
+    }
+}
+
+impl Clause<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        buffer.push_clause(self.span.start_line, self.source);
+        if let Some(operator) = self.following {
+            buffer.append_to_last_line(operator.render());
+        }
+    }
+}
+
+impl ClauseOperator {
+    fn render(self) -> &'static str {
+        match self {
+            Self::Conjunction => ",",
+            Self::Disjunction => ";",
+            Self::IfThen => " ->",
+        }
+    }
+}
+
+impl DCGPredicate<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        buffer.push_discovered_source(self.span.start_line, self.source);
+    }
+}
+
+impl OneSidedCHRRule<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        buffer.push_discovered_source(self.span.start_line, self.source);
+    }
+}
+
+impl SimplificationCHRRule<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        buffer.push_discovered_source(self.span.start_line, self.source);
+    }
+}
+
+impl SimpagationCHRRule<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        buffer.push_discovered_source(self.span.start_line, self.source);
+    }
+}
+
+impl Query<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        buffer.push_discovered_source(self.span.start_line, self.source);
+    }
+}
+
+impl Initialization<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        buffer.push_discovered_source(self.span.start_line, self.source);
+    }
+}
+
+impl MacroItem<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        buffer.push_discovered_source(self.span.start_line, self.source);
+    }
+}
+
+impl MacroPredicate<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        buffer.push_discovered_source(self.span.start_line, self.source);
+    }
+}
+
+impl CHRPredicate<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        match self {
+            Self::OneSided(value) => value.render(buffer),
+            Self::Simplification(value) => value.render(buffer),
+            Self::Simpagation(value) => value.render(buffer),
+        }
+    }
+}
+
+impl Comment<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        match self {
+            Self::Inline(value) => value.render(buffer),
+            Self::Line(value) => value.render(buffer),
+            Self::Vertical(value) => value.render(buffer),
+            Self::Block(value) => value.render(buffer),
+        }
+    }
+}
+
+impl VerticalComment<'_> {
+    pub fn render(&self, _buffer: &mut RenderBuffer) {
+        // Relationship entity: referenced inline comments render independently.
+    }
+}
+
+impl BlockComment<'_> {
+    pub fn render(&self, _buffer: &mut RenderBuffer) {
+        // Relationship entity: referenced line comments render independently.
+    }
+}
+
+impl InlineComment<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        buffer.attach_inline(self.span.start_line, self.source);
+    }
+}
+
+impl LineComment<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        let source = if self.source.trim_start().starts_with('%') {
+            self.source.trim_start()
+        } else {
+            self.source
+        };
+        buffer.push_block(self.span.start_line, source);
+    }
+}
+
 impl Entry<'_> {
     pub fn start(&self) -> usize {
         match self {
@@ -1412,4 +1632,5 @@ mod tests {
     }
 }
 use crate::app_state::AppState;
+use crate::render::RenderBuffer;
 use std::sync::Arc;

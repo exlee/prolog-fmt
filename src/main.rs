@@ -1,7 +1,7 @@
 mod app_state;
 mod cli;
-mod formatter;
 mod item;
+mod render;
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
