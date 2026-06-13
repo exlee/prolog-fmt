@@ -919,6 +919,16 @@ mod tests {
     }
 
     #[test]
+    fn group_boundaries_have_two_blank_lines_around_free_standing_items() {
+        assert_eq!(
+            render(
+                "before(X) :- first(X), second(X).\ngrouped(X) :- first(X).\ngrouped(X) :- second(X).\nafter(X) :- first(X), second(X)."
+            ),
+            "before(X) :-\n    first(X),\n    second(X).\n\n\ngrouped(X) :- first(X).\ngrouped(X) :- second(X).\n\n\nafter(X) :-\n    first(X),\n    second(X)."
+        );
+    }
+
+    #[test]
     fn initialization_groups_have_one_blank_line_between_them() {
         assert_eq!(
             render(

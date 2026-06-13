@@ -1478,8 +1478,7 @@ fn spacing_between_items(
             }
         }
         (None, None) => Some(1),
-        (None, Some(_)) => Some(free_item_spacing(previous)),
-        (Some(_), None) => Some(free_item_spacing(next)),
+        (None, Some(_)) | (Some(_), None) => Some(2),
     }
 }
 
