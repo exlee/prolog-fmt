@@ -65,3 +65,6 @@ main(_) :- ST = #{step: 0, history: [], current: none, logged: false}, state(ST)
            chr_show_store(user). 
            
            
+test :- true -> true
+        ;  false.
+           

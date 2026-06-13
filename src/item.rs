@@ -116,13 +116,21 @@ pub struct Clause<'source> {
     pub source: &'source str,
     pub span: Span,
     pub following: Option<ClauseOperator>,
+    pub conditional: Option<ConditionalClause<'source>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ConditionalClause<'source> {
+    pub condition: &'source str,
+    pub then_branch: &'source str,
+    pub else_branch: &'source str,
+    pub multiline: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClauseOperator {
     Conjunction,
     Disjunction,
-    IfThen,
     VerticalPipe,
 }
 
@@ -446,6 +454,8 @@ fn split_predicate_clauses<'source>(
     let mut quote = None;
     let mut index = 0;
     let mut clause_start = 0;
+    let mut conditional_start = None;
+    let mut conditional_arrow = None;
 
     while index < body.len() {
         let bytes = body.as_bytes();
@@ -499,7 +509,7 @@ fn split_predicate_clauses<'source>(
                     return None;
                 }
             }
-            b',' | b';' if nesting.is_empty() => {
+            b',' | b';' if nesting.is_empty() && conditional_start.is_none() => {
                 let operator = if byte == b',' {
                     ClauseOperator::Conjunction
                 } else {
@@ -515,6 +525,18 @@ fn split_predicate_clauses<'source>(
                 )?);
                 clause_start = index + 1;
             }
+            b';' if nesting.is_empty() && conditional_start.is_some() => {
+                let start = conditional_start.expect("conditional start");
+                let arrow = conditional_arrow.expect("conditional arrow");
+                clauses.push(make_conditional_clause(
+                    raw, body_start, body, start, arrow, index,
+                )?);
+                clause_start = body.len();
+                conditional_start = None;
+                conditional_arrow = None;
+                index = body.len();
+                continue;
+            }
             b'|' if split_vertical_pipe && nesting.is_empty() => {
                 clauses.push(make_clause(
                     raw,
@@ -527,15 +549,8 @@ fn split_predicate_clauses<'source>(
                 clause_start = index + 1;
             }
             b'-' if nesting.is_empty() && bytes.get(index + 1) == Some(&b'>') => {
-                clauses.push(make_clause(
-                    raw,
-                    body_start,
-                    body,
-                    clause_start,
-                    index,
-                    Some(ClauseOperator::IfThen),
-                )?);
-                clause_start = index + 2;
+                conditional_start = Some(clause_start);
+                conditional_arrow = Some(index);
                 index += 1;
             }
             _ => {}
@@ -546,14 +561,19 @@ fn split_predicate_clauses<'source>(
     if quote.is_some() || !nesting.is_empty() {
         return None;
     }
-    clauses.push(make_clause(
-        raw,
-        body_start,
-        body,
-        clause_start,
-        body.len(),
-        None,
-    )?);
+    if conditional_start.is_some() {
+        return None;
+    }
+    if clause_start < body.len() {
+        clauses.push(make_clause(
+            raw,
+            body_start,
+            body,
+            clause_start,
+            body.len(),
+            None,
+        )?);
+    }
     Some(clauses)
 }
 
@@ -578,6 +598,7 @@ fn make_clause<'source>(
     Some(Arc::new(Clause {
         source: &body[start..end],
         following,
+        conditional: None,
         span: Span {
             start: absolute_start,
             end: absolute_end,
@@ -588,6 +609,56 @@ fn make_clause<'source>(
                     .count(),
             end_line: raw.span.start_line
                 + raw.source[..body_start + end]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count(),
+        },
+    }))
+}
+
+fn make_conditional_clause<'source>(
+    raw: RawItem<'source>,
+    body_start: usize,
+    body: &'source str,
+    start: usize,
+    arrow: usize,
+    semicolon: usize,
+) -> Option<ClauseRef<'source>> {
+    let else_end = body.len();
+    let condition = body[start..arrow].trim();
+    let then_branch = body[arrow + 2..semicolon].trim();
+    let else_branch = body[semicolon + 1..else_end].trim();
+    if condition.is_empty() || then_branch.is_empty() || else_branch.is_empty() {
+        return None;
+    }
+    let source = body[start..else_end].trim();
+    let source_start = body[start..else_end].find(source)? + start;
+    let absolute_start = raw.span.start + body_start + source_start;
+    let absolute_end = absolute_start + source.len();
+    Some(Arc::new(Clause {
+        source,
+        following: None,
+        conditional: Some(ConditionalClause {
+            condition,
+            then_branch,
+            else_branch,
+            multiline: body[start..arrow]
+                .trim_end_matches([' ', '\t'])
+                .ends_with('\n')
+                || body[arrow + 2..semicolon]
+                    .trim_start_matches([' ', '\t'])
+                    .starts_with('\n'),
+        }),
+        span: Span {
+            start: absolute_start,
+            end: absolute_end,
+            start_line: raw.span.start_line
+                + raw.source[..body_start + source_start]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count(),
+            end_line: raw.span.start_line
+                + raw.source[..body_start + source_start + source.len()]
                     .bytes()
                     .filter(|byte| *byte == b'\n')
                     .count(),
@@ -1361,8 +1432,21 @@ impl RegularPredicate<'_> {
 }
 
 impl Clause<'_> {
-    pub fn render(&self) -> &str {
-        self.source
+    pub fn render(&self) -> String {
+        let Some(conditional) = &self.conditional else {
+            return self.source.to_owned();
+        };
+        if conditional.multiline {
+            format!(
+                "{}\n-> {}\n;  {}",
+                conditional.condition, conditional.then_branch, conditional.else_branch
+            )
+        } else {
+            format!(
+                "{} -> {} ; {}",
+                conditional.condition, conditional.then_branch, conditional.else_branch
+            )
+        }
     }
 }
 
@@ -1371,7 +1455,6 @@ impl ClauseOperator {
         match self {
             Self::Conjunction => ",",
             Self::Disjunction => ";",
-            Self::IfThen => " ->",
             Self::VerticalPipe => " |",
         }
     }
@@ -1445,7 +1528,7 @@ fn render_chr_rule(
 
 fn compose_clauses(buffer: &mut RenderBuffer, clauses: &[ClauseRef<'_>]) {
     for clause in clauses {
-        buffer.push_clause(clause.span.start_line, clause.render());
+        buffer.push_clause(clause.span.start_line, &clause.render());
         if let Some(operator) = clause.following {
             buffer.append_to_last_line(operator.render());
         }
@@ -1888,11 +1971,38 @@ mod tests {
             [
                 "first(X, pair(a, b))",
                 "(guard(X); fallback(X))",
-                "ready(X)",
-                "go(X)",
-                "stop(X)"
+                "ready(X) -> go(X); stop(X)"
             ]
         );
+        assert!(predicate.clauses[2].conditional.is_some());
+    }
+
+    #[test]
+    fn conditional_is_one_clause_and_formats_from_arrow_newline() {
+        let compact = explore_document("value(X) :- a(X) -> b(X) ; c(X).");
+        let multiline = explore_document("value(X) :- a(X) ->\n b(X) ; c(X).");
+
+        assert_eq!(compact.render(), "value(X) :-\n    a(X) -> b(X) ; c(X).");
+        assert_eq!(
+            multiline.render(),
+            "value(X) :-\n    a(X)\n    -> b(X)\n    ;  c(X)."
+        );
+        let Entry::Item(item) = &multiline.entries[0] else {
+            panic!("expected item")
+        };
+        let Item::Predicate(Predicate::Regular(predicate)) = item.as_ref() else {
+            panic!("expected regular predicate")
+        };
+        assert_eq!(predicate.clauses.len(), 1);
+        assert!(
+            predicate.clauses[0]
+                .conditional
+                .as_ref()
+                .expect("conditional clause")
+                .multiline
+        );
+        let rendered = multiline.render();
+        assert_eq!(explore_document(&rendered).render(), rendered);
     }
 
     #[test]
