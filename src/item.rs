@@ -1336,7 +1336,7 @@ fn spacing_between_items(
                 Some(2)
             }
         }
-        (None, None) => Some(free_item_spacing(previous).max(free_item_spacing(next))),
+        (None, None) => Some(1),
         (None, Some(_)) => Some(free_item_spacing(previous)),
         (Some(_), None) => Some(free_item_spacing(next)),
     }
@@ -2046,7 +2046,7 @@ mod tests {
                 "kept(X) ==> guard(X) | first(X), second(X).\nremove(X) <=> body(X).\nkeep(X) \\ remove(X) <=> guard(X) | body(X)."
             )
             .render(),
-            "kept(X) ==>\n    guard(X) |\n    first(X),\n    second(X).\n\n\nremove(X) <=>\n    body(X).\n\n\nkeep(X) \\ remove(X) <=>\n    guard(X) |\n    body(X)."
+            "kept(X) ==>\n    guard(X) |\n    first(X),\n    second(X).\n\nremove(X) <=>\n    body(X).\n\nkeep(X) \\ remove(X) <=>\n    guard(X) |\n    body(X)."
         );
     }
 

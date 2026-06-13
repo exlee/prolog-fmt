@@ -664,6 +664,10 @@ mod tests {
             render("one(X) :- body(X).\ntwo(X) :- body(X)."),
             "one(X) :- body(X).\n\ntwo(X) :- body(X)."
         );
+        assert_eq!(
+            render("one(X) :- first(X), second(X).\ntwo(X) :- first(X), second(X)."),
+            "one(X) :-\n    first(X),\n    second(X).\n\ntwo(X) :-\n    first(X),\n    second(X)."
+        );
     }
 
     #[test]

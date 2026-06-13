@@ -61,10 +61,12 @@ transition(S, #{visit: P} ) ==>  workable_state(S),
                             \+ memberchk(visit(_), S.history) |
                             next_state(S, visit(P)).
                             
-main(_) :- ST = #{step: 0, history: [], current: none, logged: false}, state(ST), insert_pages,
+main(_) :- ST = #{
+           step: 0,
+           history: [], current: none, logged: false}, state(ST), insert_pages,
            chr_show_store(user). 
            
            
-test :- true -> true
-        ;  false.
+test :- true
+        -> true ;  false.
            
