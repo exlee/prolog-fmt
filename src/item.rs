@@ -337,7 +337,10 @@ fn discover_void_spaces(source: &str) -> Vec<Item<'_>> {
         if byte != b'\n' {
             continue;
         }
-        if start == index {
+        if source[start..index]
+            .bytes()
+            .all(|byte| byte.is_ascii_whitespace())
+        {
             items.push(Item::Whitespace(Whitespace::VoidSpace(VoidSpace {
                 source: &source[start..index + 1],
                 span: Span {
@@ -1657,7 +1660,7 @@ mod tests {
     }
 
     #[test]
-    fn discovers_only_completely_blank_lines_as_void_space_items() {
+    fn discovers_whitespace_only_lines_as_void_space_items() {
         let document = explore_document("first.\n\n   \n\t\nsecond.");
         let void_spaces: Vec<_> = document
             .entries
@@ -1671,9 +1674,11 @@ mod tests {
             })
             .collect();
 
-        assert_eq!(void_spaces.len(), 1);
+        assert_eq!(void_spaces.len(), 3);
         assert_eq!(void_spaces[0].span.start_line, 2);
         assert_eq!(void_spaces[0].source, "\n");
+        assert_eq!(void_spaces[1].source, "   \n");
+        assert_eq!(void_spaces[2].source, "\t\n");
     }
 
     #[test]

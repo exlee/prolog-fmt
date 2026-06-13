@@ -244,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn whitespace_only_lines_are_not_rendered_as_void_space() {
-        assert_eq!(render("first.\n   \nsecond."), "first.\nsecond.");
+    fn whitespace_only_lines_render_as_void_space() {
+        assert_eq!(render("first.\n   \nsecond."), "first.\n\nsecond.");
     }
 }
