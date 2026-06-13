@@ -4,6 +4,7 @@ const INDENT: &str = "    ";
 pub struct RenderBuffer {
     lines: Vec<RenderedLine>,
     vertical_windows: Vec<VerticalWindow>,
+    spacing: Vec<SpacingBoundary>,
     rendered_through: usize,
 }
 
@@ -30,6 +31,13 @@ struct VerticalBlock {
 struct VerticalMember {
     source_line: usize,
     text: String,
+}
+
+#[derive(Debug)]
+struct SpacingBoundary {
+    after_line: usize,
+    before_line: usize,
+    blank_lines: usize,
 }
 
 impl RenderBuffer {
@@ -136,8 +144,17 @@ impl RenderBuffer {
         self.flush_vertical_windows(false);
     }
 
+    pub fn set_spacing(&mut self, after_line: usize, before_line: usize, blank_lines: usize) {
+        self.spacing.push(SpacingBoundary {
+            after_line,
+            before_line,
+            blank_lines: blank_lines.min(2),
+        });
+    }
+
     pub fn finish(mut self) -> String {
         self.flush_vertical_windows(true);
+        self.apply_spacing();
         self.lines
             .into_iter()
             .map(|line| line.text)
@@ -200,6 +217,39 @@ impl RenderBuffer {
                 );
             }
         }
+    }
+
+    fn apply_spacing(&mut self) {
+        for boundary in &self.spacing {
+            self.lines.retain(|line| {
+                !(line.text.is_empty()
+                    && boundary.after_line < line.source_line
+                    && line.source_line < boundary.before_line)
+            });
+            let index = self
+                .lines
+                .partition_point(|line| line.source_line < boundary.before_line);
+            for _ in 0..boundary.blank_lines {
+                self.lines.insert(
+                    index,
+                    RenderedLine {
+                        source_line: boundary.before_line,
+                        text: String::new(),
+                    },
+                );
+            }
+        }
+
+        let mut blank_run = 0;
+        self.lines.retain(|line| {
+            if line.text.is_empty() {
+                blank_run += 1;
+                blank_run <= 2
+            } else {
+                blank_run = 0;
+                true
+            }
+        });
     }
 }
 
@@ -329,7 +379,7 @@ mod tests {
     fn document_renders_discovered_entities_without_source_gaps() {
         assert_eq!(
             render("\n\n  first.\n\n\n second.\n"),
-            "\n\nfirst.\n\n\nsecond."
+            "\n\nfirst.\n\nsecond."
         );
     }
 
@@ -345,7 +395,7 @@ mod tests {
     fn vertical_inline_comments_integrate_through_the_buffer() {
         assert_eq!(
             render("first. % one\nsecond. % two"),
-            "first.   % one\nsecond.  % two"
+            "first.   % one\n\nsecond.  % two"
         );
     }
 
@@ -374,7 +424,7 @@ mod tests {
             render(
                 "a. % one\nlong. % two\nx.\ny.\nbb. % three\nlengthiest. % four\nz.\nw.\nq. % five\nwide. % six"
             ),
-            "a.           % one\nlong.        % two\nx.\ny.\nbb.          % three\nlengthiest.  % four\nz.\nw.\nq.           % five\nwide.        % six"
+            "a.           % one\n\nlong.        % two\n\nx.\n\ny.\n\nbb.          % three\n\nlengthiest.  % four\n\nz.\n\nw.\n\nq.           % five\n\nwide.        % six"
         );
     }
 
@@ -382,8 +432,40 @@ mod tests {
     fn vertical_blocks_four_lines_apart_use_separate_alignment_windows() {
         assert_eq!(
             render("a. % one\nbb. % two\nx.\ny.\nz.\nlongest. % three\nq. % four"),
-            "a.   % one\nbb.  % two\nx.\ny.\nz.\nlongest.  % three\nq.        % four"
+            "a.   % one\n\nbb.  % two\n\nx.\n\ny.\n\nz.\n\nlongest.  % three\n\nq.        % four"
         );
+    }
+
+    #[test]
+    fn free_standing_items_space_by_rendered_height() {
+        assert_eq!(render("one.\ntwo."), "one.\n\ntwo.");
+        assert_eq!(
+            render("one(X) :- body(X).\ntwo(X) :- body(X)."),
+            "one(X) :-\n    body(X).\n\n\ntwo(X) :-\n    body(X)."
+        );
+    }
+
+    #[test]
+    fn predicate_groups_space_by_signature_and_multiline_members() {
+        assert_eq!(
+            render(
+                "same(X) :- first(X).\nsame(X) :- second(X).\nsame(X,Y) :- first(X,Y).\nsame(X,Y) :- second(X,Y).\nother(X) :- first(X).\nother(X) :- second(X)."
+            ),
+            "same(X) :-\n    first(X).\n\nsame(X) :-\n    second(X).\n\nsame(X,Y) :-\n    first(X,Y).\n\nsame(X,Y) :-\n    second(X,Y).\n\n\nother(X) :-\n    first(X).\n\nother(X) :-\n    second(X)."
+        );
+    }
+
+    #[test]
+    fn block_comments_have_one_blank_line_after_them() {
+        assert_eq!(
+            render("%heading\n%details\nfact."),
+            "% heading\n% details\n\nfact."
+        );
+    }
+
+    #[test]
+    fn blank_line_runs_are_capped_at_two() {
+        assert_eq!(render("% first\n\n\n\n% second"), "% first\n\n\n% second");
     }
 
     #[test]

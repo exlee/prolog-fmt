@@ -1154,6 +1154,7 @@ impl Document<'_> {
         entries.sort_by_key(|entry| entry.start());
 
         let mut buffer = RenderBuffer::default();
+        apply_document_spacing(&entries, &self.entries, &mut buffer);
         for entry in &self.entries {
             if let Entry::Comment(comment) = entry
                 && let Comment::Vertical(vertical) = comment.as_ref()
@@ -1170,6 +1171,145 @@ impl Document<'_> {
             buffer.complete_through(entry.end_line());
         }
         buffer.finish()
+    }
+}
+
+fn apply_document_spacing(
+    entries: &[&Entry<'_>],
+    all_entries: &[Entry<'_>],
+    buffer: &mut RenderBuffer,
+) {
+    let layout_entries: Vec<_> = entries
+        .iter()
+        .copied()
+        .filter(|entry| is_layout_entry(entry, all_entries))
+        .collect();
+    for pair in layout_entries.windows(2) {
+        if let Some(blank_lines) = spacing_between(pair[0], pair[1], all_entries) {
+            buffer.set_spacing(pair[0].end_line(), pair[1].start_line(), blank_lines);
+        }
+    }
+}
+
+fn is_layout_entry(entry: &Entry<'_>, entries: &[Entry<'_>]) -> bool {
+    match entry {
+        Entry::Item(item) => !matches!(item.as_ref(), Item::Whitespace(_)),
+        Entry::Comment(comment) => {
+            if matches!(comment.as_ref(), Comment::Inline(_) | Comment::Vertical(_)) {
+                return false;
+            }
+            !entries.iter().any(|entry| match entry {
+                Entry::Item(item) if !matches!(item.as_ref(), Item::Whitespace(_)) => {
+                    let item = item.span();
+                    let comment = comment.span();
+                    item.start_line <= comment.start_line && comment.end_line <= item.end_line
+                }
+                _ => false,
+            })
+        }
+        Entry::Group(_) => false,
+    }
+}
+
+fn spacing_between(previous: &Entry<'_>, next: &Entry<'_>, entries: &[Entry<'_>]) -> Option<usize> {
+    if matches!(
+        previous,
+        Entry::Comment(comment) if matches!(comment.as_ref(), Comment::Block(_))
+    ) {
+        return Some(1);
+    }
+
+    match (entry_item(previous), entry_item(next)) {
+        (Some(previous), Some(next)) => spacing_between_items(previous, next, entries),
+        (Some(item), None) | (None, Some(item)) if item_group(item, entries).is_none() => {
+            Some(free_item_spacing(item))
+        }
+        _ => None,
+    }
+}
+
+fn spacing_between_items(
+    previous: &ItemRef<'_>,
+    next: &ItemRef<'_>,
+    entries: &[Entry<'_>],
+) -> Option<usize> {
+    let previous_group = item_group(previous, entries);
+    let next_group = item_group(next, entries);
+    match (previous_group, next_group) {
+        (Some(previous_group), Some(next_group)) if Arc::ptr_eq(previous_group, next_group) => {
+            if matches!(previous.as_ref(), Item::Predicate(_))
+                && previous_group
+                    .items
+                    .iter()
+                    .filter(|item| item_renders_multiline(item))
+                    .count()
+                    >= 2
+            {
+                Some(1)
+            } else {
+                Some(0)
+            }
+        }
+        (Some(_), Some(_)) => {
+            let previous = predicate_signature(previous);
+            let next = predicate_signature(next);
+            if matches!((previous, next), (Some(left), Some(right)) if left.name == right.name && left.arity != right.arity)
+            {
+                Some(1)
+            } else {
+                Some(2)
+            }
+        }
+        (None, None) => Some(free_item_spacing(previous).max(free_item_spacing(next))),
+        (None, Some(_)) => Some(free_item_spacing(previous)),
+        (Some(_), None) => Some(free_item_spacing(next)),
+    }
+}
+
+fn entry_item<'entry, 'source>(entry: &'entry Entry<'source>) -> Option<&'entry ItemRef<'source>> {
+    match entry {
+        Entry::Item(item) => Some(item),
+        Entry::Group(_) | Entry::Comment(_) => None,
+    }
+}
+
+fn item_group<'a>(
+    item: &ItemRef<'_>,
+    entries: &'a [Entry<'_>],
+) -> Option<&'a ContinuousGroupRef<'a>> {
+    entries.iter().find_map(|entry| match entry {
+        Entry::Group(Group::Continuous(group))
+            if group.items.iter().any(|member| Arc::ptr_eq(member, item)) =>
+        {
+            Some(group)
+        }
+        _ => None,
+    })
+}
+
+fn predicate_signature<'source>(item: &'source ItemRef<'source>) -> Option<FactSignature<'source>> {
+    if !matches!(item.as_ref(), Item::Predicate(_)) {
+        return None;
+    }
+    match item_signature(item)? {
+        GroupSignature::Callable(signature) => Some(signature),
+        GroupSignature::Initialization | GroupSignature::VoidSpace => None,
+    }
+}
+
+fn free_item_spacing(item: &ItemRef<'_>) -> usize {
+    if item_renders_multiline(item) { 2 } else { 1 }
+}
+
+fn item_renders_multiline(item: &ItemRef<'_>) -> bool {
+    match item.as_ref() {
+        Item::Predicate(Predicate::Regular(predicate)) => !predicate.tainted,
+        Item::Predicate(Predicate::CHR(CHRPredicate::OneSided(predicate))) => !predicate.tainted,
+        Item::Predicate(Predicate::CHR(CHRPredicate::Simplification(predicate))) => {
+            !predicate.tainted
+        }
+        Item::Predicate(Predicate::CHR(CHRPredicate::Simpagation(predicate))) => !predicate.tainted,
+        item => item.span().start_line < item.span().end_line,
     }
 }
 
@@ -1453,6 +1593,15 @@ impl Entry<'_> {
                     .end_line
             }
             Self::Comment(comment) => comment.span().end_line,
+        }
+    }
+
+    pub fn start_line(&self) -> usize {
+        match self {
+            Self::Item(item) => item.span().start_line,
+            Self::Group(Group::Continuous(group)) => group.items[0].span().start_line,
+            Self::Group(Group::Split(group)) => group.groups[0].items[0].span().start_line,
+            Self::Comment(comment) => comment.span().start_line,
         }
     }
 }
@@ -1748,7 +1897,7 @@ mod tests {
                 "kept(X) ==> guard(X) | first(X), second(X).\nremove(X) <=> body(X).\nkeep(X) \\ remove(X) <=> guard(X) | body(X)."
             )
             .render(),
-            "kept(X) ==>\n    guard(X) |\n    first(X),\n    second(X).\nremove(X) <=>\n    body(X).\nkeep(X) \\ remove(X) <=>\n    guard(X) |\n    body(X)."
+            "kept(X) ==>\n    guard(X) |\n    first(X),\n    second(X).\n\n\nremove(X) <=>\n    body(X).\n\n\nkeep(X) \\ remove(X) <=>\n    guard(X) |\n    body(X)."
         );
     }
 
