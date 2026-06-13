@@ -83,6 +83,7 @@ pub enum Item<'source> {
     Query(Query<'source>),
     Initialization(Initialization<'source>),
     Macro(MacroItem<'source>),
+    Whitespace(Whitespace<'source>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -179,6 +180,17 @@ pub struct MacroPredicate<'source> {
     pub span: Span,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Whitespace<'source> {
+    VoidSpace(VoidSpace<'source>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct VoidSpace<'source> {
+    pub source: &'source str,
+    pub span: Span,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BroadItem {
     Fact,
@@ -206,6 +218,7 @@ struct FactSignature<'source> {
 enum GroupSignature<'source> {
     Callable(FactSignature<'source>),
     Initialization,
+    VoidSpace,
 }
 
 pub fn explore_document<'source>(source: &'source str, state: &AppState) -> Document<'source> {
@@ -218,12 +231,14 @@ pub fn explore_document_with_options<'source>(
     state: &AppState,
 ) -> Document<'source> {
     let raw_items = split_raw_items(source, options);
-    let items: Vec<_> = raw_items
+    let mut items: Vec<_> = raw_items
         .iter()
         .copied()
         .map(|raw| explore_item(raw, state))
         .map(Arc::new)
         .collect();
+    items.extend(discover_void_spaces(source).into_iter().map(Arc::new));
+    items.sort_by_key(|item| item.span().start);
     let (groups, comments) = std::thread::scope(|scope| {
         let groups = scope.spawn(|| discover_groups(&items, state));
         let comments = scope.spawn(|| find_comments(source, &items, state));
@@ -312,6 +327,31 @@ fn explore_item<'source>(raw: RawItem<'source>, state: &AppState) -> Item<'sourc
             span: raw.span,
         }),
     }
+}
+
+fn discover_void_spaces(source: &str) -> Vec<Item<'_>> {
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut line = 1;
+    for (index, byte) in source.bytes().enumerate() {
+        if byte != b'\n' {
+            continue;
+        }
+        if start == index {
+            items.push(Item::Whitespace(Whitespace::VoidSpace(VoidSpace {
+                source: &source[start..index + 1],
+                span: Span {
+                    start,
+                    end: index + 1,
+                    start_line: line,
+                    end_line: line,
+                },
+            })));
+        }
+        start = index + 1;
+        line += 1;
+    }
+    items
 }
 
 fn explore_predicate<'source>(raw: RawItem<'source>, _state: &AppState) -> Predicate<'source> {
@@ -905,6 +945,7 @@ fn item_signature<'source>(item: &Item<'source>) -> Option<GroupSignature<'sourc
             term_signature(source[..operator].trim()).map(GroupSignature::Callable)
         }
         Item::Initialization(_) => Some(GroupSignature::Initialization),
+        Item::Whitespace(Whitespace::VoidSpace(_)) => Some(GroupSignature::VoidSpace),
         _ => None,
     }
 }
@@ -1043,6 +1084,7 @@ impl Item<'_> {
             Self::Query(value) => value.render(buffer),
             Self::Initialization(value) => value.render(buffer),
             Self::Macro(value) => value.render(buffer),
+            Self::Whitespace(value) => value.render(buffer),
         }
     }
 }
@@ -1145,6 +1187,20 @@ impl MacroPredicate<'_> {
     }
 }
 
+impl VoidSpace<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        buffer.push_void(self.span.start_line);
+    }
+}
+
+impl Whitespace<'_> {
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        match self {
+            Self::VoidSpace(value) => value.render(buffer),
+        }
+    }
+}
+
 impl CHRPredicate<'_> {
     pub fn render(&self, buffer: &mut RenderBuffer) {
         match self {
@@ -1221,6 +1277,7 @@ impl<'source> Item<'source> {
             Self::Query(_) => "query",
             Self::Initialization(_) => "initialization",
             Self::Macro(_) => "macro item",
+            Self::Whitespace(Whitespace::VoidSpace(_)) => "void space",
         }
     }
 
@@ -1236,6 +1293,7 @@ impl<'source> Item<'source> {
             Self::Query(value) => value.source,
             Self::Initialization(value) => value.source,
             Self::Macro(value) => value.source,
+            Self::Whitespace(Whitespace::VoidSpace(value)) => value.source,
         }
     }
 
@@ -1251,6 +1309,7 @@ impl<'source> Item<'source> {
             Self::Query(value) => value.span,
             Self::Initialization(value) => value.span,
             Self::Macro(value) => value.span,
+            Self::Whitespace(Whitespace::VoidSpace(value)) => value.span,
         }
     }
 }
@@ -1357,7 +1416,7 @@ mod tests {
             .entries
             .iter()
             .filter_map(|entry| match entry {
-                Entry::Item(item) => Some(item),
+                Entry::Item(item) if !matches!(item.as_ref(), Item::Whitespace(_)) => Some(item),
                 _ => None,
             })
             .collect();
@@ -1584,7 +1643,7 @@ mod tests {
             .entries
             .iter()
             .filter_map(|entry| match entry {
-                Entry::Item(item) => Some(item),
+                Entry::Item(item) if !matches!(item.as_ref(), Item::Whitespace(_)) => Some(item),
                 _ => None,
             })
             .collect();
@@ -1595,6 +1654,58 @@ mod tests {
         assert_eq!(items[1].source(), "predicate(X) :- % middle\n body(X).");
         assert_eq!(items[1].span().start_line, 5);
         assert_eq!(items[1].span().end_line, 6);
+    }
+
+    #[test]
+    fn discovers_only_completely_blank_lines_as_void_space_items() {
+        let document = explore_document("first.\n\n   \n\t\nsecond.");
+        let void_spaces: Vec<_> = document
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Item(item) => match item.as_ref() {
+                    Item::Whitespace(Whitespace::VoidSpace(space)) => Some(space),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(void_spaces.len(), 1);
+        assert_eq!(void_spaces[0].span.start_line, 2);
+        assert_eq!(void_spaces[0].source, "\n");
+    }
+
+    #[test]
+    fn groups_consecutive_void_space_items() {
+        let document = explore_document("first.\n\n\nsecond.");
+        let group = document.entries.iter().find_map(|entry| match entry {
+            Entry::Group(Group::Continuous(group))
+                if matches!(
+                    group.items[0].as_ref(),
+                    Item::Whitespace(Whitespace::VoidSpace(_))
+                ) =>
+            {
+                Some(group)
+            }
+            _ => None,
+        });
+
+        assert_eq!(group.expect("continuous void-space group").items.len(), 2);
+    }
+
+    #[test]
+    fn one_void_space_remains_an_individual_item() {
+        let document = explore_document("first.\n\nsecond.");
+
+        assert!(document.entries.iter().all(|entry| !matches!(
+            entry,
+            Entry::Group(Group::Continuous(group))
+                if matches!(
+                    group.items[0].as_ref(),
+                    Item::Whitespace(Whitespace::VoidSpace(_))
+                )
+        )));
     }
 
     #[test]

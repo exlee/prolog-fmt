@@ -12,6 +12,10 @@ struct RenderedLine {
 }
 
 impl RenderBuffer {
+    pub fn push_void(&mut self, source_line: usize) {
+        self.insert_line(source_line, String::new());
+    }
+
     pub fn push_discovered_source(&mut self, source_line: usize, source: &str) {
         let source = without_comments(source);
         self.push_block(source_line, source.trim());
@@ -211,7 +215,10 @@ mod tests {
 
     #[test]
     fn document_renders_discovered_entities_without_source_gaps() {
-        assert_eq!(render("\n\n  first.\n\n\n second.\n"), "first.\nsecond.");
+        assert_eq!(
+            render("\n\n  first.\n\n\n second.\n"),
+            "\n\nfirst.\n\n\nsecond."
+        );
     }
 
     #[test]
@@ -234,5 +241,10 @@ mod tests {
     fn rendering_is_idempotent_after_rediscovery() {
         let once = render("\n value(X) :- first(X), % inline\n second(X).\n");
         assert_eq!(render(&once), once);
+    }
+
+    #[test]
+    fn whitespace_only_lines_are_not_rendered_as_void_space() {
+        assert_eq!(render("first.\n   \nsecond."), "first.\nsecond.");
     }
 }

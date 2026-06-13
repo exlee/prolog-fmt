@@ -255,6 +255,7 @@ fn print_item(output: &mut impl Write, index: usize, item: &Item<'_>) -> Result<
         Item::Query(_) => writeln!(output, "  query"),
         Item::Initialization(_) => writeln!(output, "  initialization"),
         Item::Macro(_) => writeln!(output, "  macro-item"),
+        Item::Whitespace(_) => writeln!(output, "  whitespace.kind=void-space"),
     }
     .map_err(|error| error.to_string())
 }
