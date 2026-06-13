@@ -1054,13 +1054,29 @@ fn is_graphic_token_char(byte: u8) -> bool {
 
 impl Document<'_> {
     pub fn render(&self) -> String {
+        let vertical_members: Vec<_> = self
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Comment(comment) => match comment.as_ref() {
+                    Comment::Vertical(vertical) => Some(vertical),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .flat_map(|vertical| vertical.comments.iter().map(|comment| comment.span.start))
+            .collect();
         let mut entries: Vec<_> = self
             .entries
             .iter()
             .filter(|entry| match entry {
                 Entry::Item(_) => true,
                 Entry::Comment(comment) => {
-                    matches!(comment.as_ref(), Comment::Inline(_) | Comment::Line(_))
+                    matches!(comment.as_ref(), Comment::Line(_))
+                        || matches!(
+                            comment.as_ref(),
+                            Comment::Inline(inline) if !vertical_members.contains(&inline.span.start)
+                        )
                 }
                 Entry::Group(_) => false,
             })
@@ -1068,12 +1084,20 @@ impl Document<'_> {
         entries.sort_by_key(|entry| entry.start());
 
         let mut buffer = RenderBuffer::default();
+        for entry in &self.entries {
+            if let Entry::Comment(comment) = entry
+                && let Comment::Vertical(vertical) = comment.as_ref()
+            {
+                vertical.render(&mut buffer);
+            }
+        }
         for entry in entries {
             match entry {
                 Entry::Item(item) => item.render(&mut buffer),
                 Entry::Comment(comment) => comment.render(&mut buffer),
                 Entry::Group(_) => {}
             }
+            buffer.complete_through(entry.end_line());
         }
         buffer.finish()
     }
@@ -1226,8 +1250,12 @@ impl Comment<'_> {
 }
 
 impl VerticalComment<'_> {
-    pub fn render(&self, _buffer: &mut RenderBuffer) {
-        // Relationship entity: referenced inline comments render independently.
+    pub fn render(&self, buffer: &mut RenderBuffer) {
+        buffer.schedule_vertical(
+            self.comments
+                .iter()
+                .map(|comment| (comment.span.start_line, comment.source)),
+        );
     }
 }
 
@@ -1261,6 +1289,32 @@ impl Entry<'_> {
             Self::Group(Group::Continuous(group)) => group.items[0].span().start,
             Self::Group(Group::Split(group)) => group.groups[0].items[0].span().start,
             Self::Comment(comment) => comment.span().start,
+        }
+    }
+
+    pub fn end_line(&self) -> usize {
+        match self {
+            Self::Item(item) => item.span().end_line,
+            Self::Group(Group::Continuous(group)) => {
+                group
+                    .items
+                    .last()
+                    .expect("continuous group member")
+                    .span()
+                    .end_line
+            }
+            Self::Group(Group::Split(group)) => {
+                group
+                    .groups
+                    .last()
+                    .expect("split group member")
+                    .items
+                    .last()
+                    .expect("continuous group member")
+                    .span()
+                    .end_line
+            }
+            Self::Comment(comment) => comment.span().end_line,
         }
     }
 }

@@ -3,6 +3,8 @@ const INDENT: &str = "    ";
 #[derive(Debug, Default)]
 pub struct RenderBuffer {
     lines: Vec<RenderedLine>,
+    vertical_windows: Vec<VerticalWindow>,
+    rendered_through: usize,
 }
 
 #[derive(Debug)]
@@ -11,7 +13,61 @@ struct RenderedLine {
     text: String,
 }
 
+#[derive(Debug)]
+struct VerticalWindow {
+    end_line: usize,
+    blocks: Vec<VerticalBlock>,
+}
+
+#[derive(Debug)]
+struct VerticalBlock {
+    start_line: usize,
+    end_line: usize,
+    comments: Vec<VerticalMember>,
+}
+
+#[derive(Debug)]
+struct VerticalMember {
+    source_line: usize,
+    text: String,
+}
+
 impl RenderBuffer {
+    pub fn schedule_vertical<'source>(
+        &mut self,
+        comments: impl IntoIterator<Item = (usize, &'source str)>,
+    ) {
+        let comments: Vec<_> = comments
+            .into_iter()
+            .map(|(source_line, text)| VerticalMember {
+                source_line,
+                text: text.to_owned(),
+            })
+            .collect();
+        let Some(first) = comments.first() else {
+            return;
+        };
+        let block = VerticalBlock {
+            start_line: first.source_line,
+            end_line: comments
+                .last()
+                .expect("vertical comment member")
+                .source_line,
+            comments,
+        };
+        if let Some(window) = self.vertical_windows.last_mut()
+            && block.start_line <= window.end_line + 3
+        {
+            window.end_line = block.end_line;
+            window.blocks.push(block);
+        } else {
+            self.vertical_windows.push(VerticalWindow {
+                end_line: block.end_line,
+                blocks: vec![block],
+            });
+        }
+    }
+
     pub fn push_void(&mut self, source_line: usize) {
         self.insert_line(source_line, String::new());
     }
@@ -75,7 +131,13 @@ impl RenderBuffer {
         }
     }
 
-    pub fn finish(self) -> String {
+    pub fn complete_through(&mut self, source_line: usize) {
+        self.rendered_through = self.rendered_through.max(source_line);
+        self.flush_vertical_windows(false);
+    }
+
+    pub fn finish(mut self) -> String {
+        self.flush_vertical_windows(true);
         self.lines
             .into_iter()
             .map(|line| line.text)
@@ -88,6 +150,56 @@ impl RenderBuffer {
             .lines
             .partition_point(|line| line.source_line <= source_line);
         self.lines.insert(index, RenderedLine { source_line, text });
+    }
+
+    fn flush_vertical_windows(&mut self, eof: bool) {
+        while self
+            .vertical_windows
+            .first()
+            .is_some_and(|window| eof || window.end_line <= self.rendered_through)
+        {
+            let window = self.vertical_windows.remove(0);
+            self.apply_vertical_window(window);
+        }
+    }
+
+    fn apply_vertical_window(&mut self, window: VerticalWindow) {
+        let width = self
+            .lines
+            .iter()
+            .filter(|line| {
+                window.blocks.iter().any(|block| {
+                    block.start_line <= line.source_line && line.source_line <= block.end_line
+                })
+            })
+            .map(|line| line.text.chars().count())
+            .max()
+            .unwrap_or_default();
+        let comment_column = width + 2;
+
+        for member in window.blocks.into_iter().flat_map(|block| block.comments) {
+            if let Some(line) = self
+                .lines
+                .iter_mut()
+                .rev()
+                .find(|line| line.source_line == member.source_line)
+            {
+                let padding = comment_column.saturating_sub(line.text.chars().count());
+                line.text.push_str(&" ".repeat(padding));
+                line.text.push_str(&member.text);
+            } else {
+                let index = self
+                    .lines
+                    .partition_point(|line| line.source_line <= member.source_line);
+                self.lines.insert(
+                    index,
+                    RenderedLine {
+                        source_line: member.source_line,
+                        text: format!("{}{}", " ".repeat(comment_column), member.text),
+                    },
+                );
+            }
+        }
     }
 }
 
@@ -233,8 +345,58 @@ mod tests {
     fn vertical_inline_comments_integrate_through_the_buffer() {
         assert_eq!(
             render("first. % one\nsecond. % two"),
-            "first. % one\nsecond. % two"
+            "first.   % one\nsecond.  % two"
         );
+    }
+
+    #[test]
+    fn vertical_comment_waits_for_covered_lines_or_eof() {
+        let mut buffer = super::RenderBuffer::default();
+        buffer.schedule_vertical([
+            (13, "% one"),
+            (14, "% two"),
+            (15, "% three"),
+            (16, "% four"),
+        ]);
+        buffer.push_block(13, "first\nsecond\nthird");
+
+        assert!(buffer.lines.iter().all(|line| !line.text.contains('%')));
+
+        assert_eq!(
+            buffer.finish(),
+            "first   % one\nsecond  % two\nthird   % three\n        % four"
+        );
+    }
+
+    #[test]
+    fn nearby_vertical_blocks_share_one_alignment_window() {
+        assert_eq!(
+            render(
+                "a. % one\nlong. % two\nx.\ny.\nbb. % three\nlengthiest. % four\nz.\nw.\nq. % five\nwide. % six"
+            ),
+            "a.           % one\nlong.        % two\nx.\ny.\nbb.          % three\nlengthiest.  % four\nz.\nw.\nq.           % five\nwide.        % six"
+        );
+    }
+
+    #[test]
+    fn vertical_blocks_four_lines_apart_use_separate_alignment_windows() {
+        assert_eq!(
+            render("a. % one\nbb. % two\nx.\ny.\nz.\nlongest. % three\nq. % four"),
+            "a.   % one\nbb.  % two\nx.\ny.\nz.\nlongest.  % three\nq.        % four"
+        );
+    }
+
+    #[test]
+    fn vertical_comment_waits_until_entity_suffixes_are_rendered() {
+        let mut buffer = super::RenderBuffer::default();
+        buffer.schedule_vertical([(1, "% one"), (2, "% two")]);
+        buffer.push_block(1, "first");
+        buffer.append_to_last_line(",");
+        buffer.push_block(2, "second");
+        buffer.append_to_last_line(".");
+        buffer.complete_through(2);
+
+        assert_eq!(buffer.finish(), "first,   % one\nsecond.  % two");
     }
 
     #[test]

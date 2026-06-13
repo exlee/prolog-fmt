@@ -41,7 +41,6 @@ page(P) :- auth_page(P).
 %portray(s(S,L,V,H)) :- 
   %format("Step: ~d Logged: ~q View: ~q History: ~q", [S,L,V,H]).
 
-
 workable_state(S) :- S.step =< 5, \+ S.get(terminal, false).
 
 insert_pages <=> findall(P, page(P), Pages), maplist(is_page, Pages).
