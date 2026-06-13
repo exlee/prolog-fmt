@@ -249,6 +249,33 @@ fn print_item(output: &mut impl Write, index: usize, item: &Item<'_>) -> Result<
             }
             Ok(())
         }
+        Item::Predicate(Predicate::CHR(predicate)) => {
+            let (kind, tainted, clauses) = match predicate {
+                CHRPredicate::OneSided(rule) => ("one-sided CHR", rule.tainted, &rule.clauses),
+                CHRPredicate::Simplification(rule) => {
+                    ("simplification CHR", rule.tainted, &rule.clauses)
+                }
+                CHRPredicate::Simpagation(rule) => ("simpagation CHR", rule.tainted, &rule.clauses),
+            };
+            writeln!(
+                output,
+                "  predicate.kind={kind}\n  predicate.tainted={tainted}\n  predicate.clauses={}",
+                clauses.len()
+            )
+            .map_err(|error| error.to_string())?;
+            for (index, clause) in clauses.iter().enumerate() {
+                writeln!(
+                    output,
+                    "    clause {}@{}..{}: {}",
+                    index + 1,
+                    clause.span.start,
+                    clause.span.end,
+                    clause.source
+                )
+                .map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        }
         Item::Predicate(predicate) => {
             writeln!(output, "  predicate.kind={}", predicate_label(predicate))
         }

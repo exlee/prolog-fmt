@@ -123,6 +123,7 @@ pub enum ClauseOperator {
     Conjunction,
     Disjunction,
     IfThen,
+    VerticalPipe,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -142,18 +143,27 @@ pub enum CHRPredicate<'source> {
 pub struct OneSidedCHRRule<'source> {
     pub source: &'source str,
     pub span: Span,
+    pub head: &'source str,
+    pub clauses: Vec<ClauseRef<'source>>,
+    pub tainted: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct SimplificationCHRRule<'source> {
     pub source: &'source str,
     pub span: Span,
+    pub head: &'source str,
+    pub clauses: Vec<ClauseRef<'source>>,
+    pub tainted: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct SimpagationCHRRule<'source> {
     pub source: &'source str,
     pub span: Span,
+    pub head: &'source str,
+    pub clauses: Vec<ClauseRef<'source>>,
+    pub tainted: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -365,20 +375,31 @@ fn explore_predicate<'source>(raw: RawItem<'source>, _state: &AppState) -> Predi
             span: raw.span,
         })
     } else if contains_operator(&significant, b"==>") {
+        let (head, clauses, tainted) = split_chr_predicate(raw, b"==>");
         Predicate::CHR(CHRPredicate::OneSided(OneSidedCHRRule {
             source: raw.source,
             span: raw.span,
+            head,
+            clauses,
+            tainted,
         }))
     } else if contains_operator(&significant, b"<=>") {
+        let (head, clauses, tainted) = split_chr_predicate(raw, b"<=>");
         if is_simpagation(&significant) {
             Predicate::CHR(CHRPredicate::Simpagation(SimpagationCHRRule {
                 source: raw.source,
                 span: raw.span,
+                head,
+                clauses,
+                tainted,
             }))
         } else {
             Predicate::CHR(CHRPredicate::Simplification(SimplificationCHRRule {
                 source: raw.source,
                 span: raw.span,
+                head,
+                clauses,
+                tainted,
             }))
         }
     } else {
@@ -395,7 +416,29 @@ fn explore_predicate<'source>(raw: RawItem<'source>, _state: &AppState) -> Predi
 }
 
 fn split_regular_predicate(raw: RawItem<'_>) -> Option<Vec<ClauseRef<'_>>> {
-    let body_start = find_top_level_operator(raw.source, b":-")? + 2;
+    split_predicate_clauses(raw, b":-", false)
+}
+
+fn split_chr_predicate<'source>(
+    raw: RawItem<'source>,
+    operator: &[u8],
+) -> (&'source str, Vec<ClauseRef<'source>>, bool) {
+    let operator_start = find_top_level_operator(raw.source, operator);
+    let clauses = operator_start.and_then(|_| split_predicate_clauses(raw, operator, true));
+    (
+        operator_start.map_or(raw.source, |start| raw.source[..start].trim()),
+        clauses.clone().unwrap_or_default(),
+        clauses.is_none(),
+    )
+}
+
+fn split_predicate_clauses<'source>(
+    raw: RawItem<'source>,
+    predicate_operator: &[u8],
+    split_vertical_pipe: bool,
+) -> Option<Vec<ClauseRef<'source>>> {
+    let body_start =
+        find_top_level_operator(raw.source, predicate_operator)? + predicate_operator.len();
     let body_end = raw.source.trim_end().strip_suffix('.')?.len();
     let body = &raw.source[body_start..body_end];
     let mut clauses = Vec::new();
@@ -469,6 +512,17 @@ fn split_regular_predicate(raw: RawItem<'_>) -> Option<Vec<ClauseRef<'_>>> {
                     clause_start,
                     index,
                     Some(operator),
+                )?);
+                clause_start = index + 1;
+            }
+            b'|' if split_vertical_pipe && nesting.is_empty() => {
+                clauses.push(make_clause(
+                    raw,
+                    body_start,
+                    body,
+                    clause_start,
+                    index,
+                    Some(ClauseOperator::VerticalPipe),
                 )?);
                 clause_start = index + 1;
             }
@@ -1156,19 +1210,14 @@ impl RegularPredicate<'_> {
             return;
         }
         buffer.push_block(self.span.start_line, format!("{} :-", self.head));
-        for clause in &self.clauses {
-            clause.render(buffer);
-        }
+        compose_clauses(buffer, &self.clauses);
         buffer.append_to_last_line(".");
     }
 }
 
 impl Clause<'_> {
-    pub fn render(&self, buffer: &mut RenderBuffer) {
-        buffer.push_clause(self.span.start_line, self.source);
-        if let Some(operator) = self.following {
-            buffer.append_to_last_line(operator.render());
-        }
+    pub fn render(&self) -> &str {
+        self.source
     }
 }
 
@@ -1178,6 +1227,7 @@ impl ClauseOperator {
             Self::Conjunction => ",",
             Self::Disjunction => ";",
             Self::IfThen => " ->",
+            Self::VerticalPipe => " |",
         }
     }
 }
@@ -1190,19 +1240,70 @@ impl DCGPredicate<'_> {
 
 impl OneSidedCHRRule<'_> {
     pub fn render(&self, buffer: &mut RenderBuffer) {
-        buffer.push_discovered_source(self.span.start_line, self.source);
+        render_chr_rule(
+            buffer,
+            self.source,
+            self.span,
+            self.head,
+            &self.clauses,
+            self.tainted,
+            "==>",
+        );
     }
 }
 
 impl SimplificationCHRRule<'_> {
     pub fn render(&self, buffer: &mut RenderBuffer) {
-        buffer.push_discovered_source(self.span.start_line, self.source);
+        render_chr_rule(
+            buffer,
+            self.source,
+            self.span,
+            self.head,
+            &self.clauses,
+            self.tainted,
+            "<=>",
+        );
     }
 }
 
 impl SimpagationCHRRule<'_> {
     pub fn render(&self, buffer: &mut RenderBuffer) {
-        buffer.push_discovered_source(self.span.start_line, self.source);
+        render_chr_rule(
+            buffer,
+            self.source,
+            self.span,
+            self.head,
+            &self.clauses,
+            self.tainted,
+            "<=>",
+        );
+    }
+}
+
+fn render_chr_rule(
+    buffer: &mut RenderBuffer,
+    source: &str,
+    span: Span,
+    head: &str,
+    clauses: &[ClauseRef<'_>],
+    tainted: bool,
+    operator: &str,
+) {
+    if tainted {
+        buffer.push_discovered_source(span.start_line, source);
+        return;
+    }
+    buffer.push_block(span.start_line, format!("{head} {operator}"));
+    compose_clauses(buffer, clauses);
+    buffer.append_to_last_line(".");
+}
+
+fn compose_clauses(buffer: &mut RenderBuffer, clauses: &[ClauseRef<'_>]) {
+    for clause in clauses {
+        buffer.push_clause(clause.span.start_line, clause.render());
+        if let Some(operator) = clause.following {
+            buffer.append_to_last_line(operator.render());
+        }
     }
 }
 
@@ -1638,6 +1739,49 @@ mod tests {
                 "stop(X)"
             ]
         );
+    }
+
+    #[test]
+    fn splits_and_formats_chr_rules_with_vertical_pipe() {
+        assert_eq!(
+            explore_document(
+                "kept(X) ==> guard(X) | first(X), second(X).\nremove(X) <=> body(X).\nkeep(X) \\ remove(X) <=> guard(X) | body(X)."
+            )
+            .render(),
+            "kept(X) ==>\n    guard(X) |\n    first(X),\n    second(X).\nremove(X) <=>\n    body(X).\nkeep(X) \\ remove(X) <=>\n    guard(X) |\n    body(X)."
+        );
+    }
+
+    #[test]
+    fn chr_clause_splitters_only_apply_at_top_level() {
+        let document =
+            explore_document("rule(X) ==> member(X, [head|tail]), call((left(X) | right(X))).");
+        let Entry::Item(item) = &document.entries[0] else {
+            panic!("expected item")
+        };
+        let Item::Predicate(Predicate::CHR(CHRPredicate::OneSided(rule))) = item.as_ref() else {
+            panic!("expected one-sided CHR rule")
+        };
+
+        assert!(!rule.tainted);
+        assert_eq!(rule.clauses.len(), 2);
+        assert_eq!(rule.clauses[0].source, "member(X, [head|tail])");
+        assert_eq!(rule.clauses[1].source, "call((left(X) | right(X)))");
+    }
+
+    #[test]
+    fn taints_unbalanced_chr_rule_without_exposing_clauses() {
+        let document = explore_document("broken(X) ==> guard(X) | body((X).");
+        let Entry::Item(item) = &document.entries[0] else {
+            panic!("expected item")
+        };
+        let Item::Predicate(Predicate::CHR(CHRPredicate::OneSided(rule))) = item.as_ref() else {
+            panic!("expected one-sided CHR rule")
+        };
+
+        assert!(rule.tainted);
+        assert!(rule.clauses.is_empty());
+        assert_eq!(document.render(), "broken(X) ==> guard(X) | body((X).");
     }
 
     #[test]
