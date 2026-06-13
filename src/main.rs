@@ -1,5 +1,6 @@
 mod app_state;
 mod cli;
+mod formatter;
 mod item;
 
 #[tokio::main]

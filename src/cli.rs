@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use crate::app_state::AppState;
+use crate::formatter::format_document;
 use crate::item::{
     CHRPredicate, Comment, Document, Entry, ExploreOptions, Group, Item, Predicate,
     explore_document, explore_document_with_options,
@@ -54,16 +55,24 @@ async fn run() -> Result<(), String> {
             .map_err(|error| format!("cannot write debug output: {error}"));
     }
 
+    let options = ExploreOptions { swi: args.swi };
+    let formatted = tokio::task::spawn_blocking(move || {
+        let document = explore_document_with_options(&source, options, &state);
+        format_document(&source, &document)
+    })
+    .await
+    .map_err(|error| format!("formatting task failed: {error}"))?;
+
     if args.write {
         let path = args
             .input
             .as_ref()
             .ok_or_else(|| "--write requires an input file".to_owned())?;
-        fs::write(path, &source)
+        fs::write(path, &formatted)
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
     } else {
         io::stdout()
-            .write_all(source.as_bytes())
+            .write_all(formatted.as_bytes())
             .map_err(|error| format!("cannot write standard output: {error}"))?;
     }
 
