@@ -64,12 +64,73 @@ fn format_regular_predicate(output: &mut String, predicate: &RegularPredicate<'_
 }
 
 fn push_indented_clause(output: &mut String, source: &str) {
+    let mut delimiters = Vec::new();
+    let mut quote = None;
+    let mut block_comment = false;
     for (index, line) in source.lines().enumerate() {
         if index > 0 {
             output.push('\n');
         }
-        output.push_str(INDENT);
-        output.push_str(line.trim());
+        let line = line.trim();
+        let leading_closers = if quote.is_some() || block_comment {
+            0
+        } else {
+            line.bytes()
+                .take_while(|byte| matches!(byte, b')' | b']' | b'}'))
+                .count()
+        };
+        let depth = delimiters.len().saturating_sub(leading_closers);
+        output.push_str(&INDENT.repeat(depth + 1));
+        output.push_str(line);
+        scan_delimiters(line, &mut delimiters, &mut quote, &mut block_comment);
+    }
+}
+
+fn scan_delimiters(
+    line: &str,
+    delimiters: &mut Vec<u8>,
+    quote: &mut Option<u8>,
+    block_comment: &mut bool,
+) {
+    let bytes = line.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if *block_comment {
+            if byte == b'*' && bytes.get(index + 1) == Some(&b'/') {
+                *block_comment = false;
+                index += 2;
+                continue;
+            }
+        } else if let Some(delimiter) = *quote {
+            if byte == b'\\' {
+                index += usize::min(2, bytes.len() - index);
+                continue;
+            }
+            if byte == delimiter {
+                if bytes.get(index + 1) == Some(&delimiter) {
+                    index += 2;
+                    continue;
+                }
+                *quote = None;
+            }
+        } else {
+            match byte {
+                b'\'' | b'"' | b'`' => *quote = Some(byte),
+                b'%' => break,
+                b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                    *block_comment = true;
+                    index += 2;
+                    continue;
+                }
+                b'(' | b'[' | b'{' => delimiters.push(byte),
+                b')' | b']' | b'}' => {
+                    delimiters.pop();
+                }
+                _ => {}
+            }
+        }
+        index += 1;
     }
 }
 
@@ -107,7 +168,33 @@ mod tests {
     fn indents_every_line_of_multiline_clause() {
         assert_eq!(
             format("value(X) :- call(\n        X,\n          nested(Y)\n    )."),
-            "value(X) :-\n    call(\n    X,\n    nested(Y)\n    )."
+            "value(X) :-\n    call(\n        X,\n        nested(Y)\n    )."
+        );
+    }
+
+    #[test]
+    fn recursively_indents_nested_multiline_delimiters() {
+        assert_eq!(
+            format(
+                "value(X) :- outer(\n inner([\n one,\n two\n ]),\n config({\n key: value\n })\n )."
+            ),
+            "value(X) :-\n    outer(\n        inner([\n                one,\n                two\n        ]),\n        config({\n                key: value\n        })\n    )."
+        );
+    }
+
+    #[test]
+    fn ignores_delimiters_in_quotes_and_comments_when_indenting() {
+        assert_eq!(
+            format("value(X) :- outer(\n text('])'), % }\n next(X)\n )."),
+            "value(X) :-\n    outer(\n        text('])'), % }\n        next(X)\n    )."
+        );
+    }
+
+    #[test]
+    fn ignores_delimiters_in_multiline_block_comments_when_indenting() {
+        assert_eq!(
+            format("value(X) :- outer(\n /* ([{\n )]} */\n next(X)\n )."),
+            "value(X) :-\n    outer(\n        /* ([{\n        )]} */\n        next(X)\n    )."
         );
     }
 
@@ -127,6 +214,12 @@ mod tests {
     #[test]
     fn formatting_is_idempotent() {
         let once = format(" value(X) :- first(X), second(X).");
+        assert_eq!(format(&once), once);
+    }
+
+    #[test]
+    fn recursive_multiline_indentation_is_idempotent() {
+        let once = format("value(X) :- outer(\n inner([\n value\n ])\n ).");
         assert_eq!(format(&once), once);
     }
 }
