@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::clause::{Clause, Comment, Document, Entry, explore_document};
+use crate::clause::{Clause, Comment, Document, Entry, Group, explore_document};
 
 #[derive(Debug, Default)]
 struct Args {
@@ -103,18 +103,29 @@ fn print_document(output: &mut impl Write, document: &Document<'_>) -> Result<()
     for (index, entry) in document.entries.iter().enumerate() {
         match entry {
             Entry::Clause(clause) => print_clause(output, index, clause)?,
-            Entry::Group(group) => {
-                writeln!(
-                    output,
-                    "\n=== entry {}: group ({} clauses) ===",
-                    index + 1,
-                    group.clauses.len()
-                )
-                .map_err(|error| error.to_string())?;
-                for clause in &group.clauses {
-                    print_clause(output, index, clause)?;
+            Entry::Group(group) => match group {
+                Group::Continuous(group) => {
+                    writeln!(
+                        output,
+                        "\n=== entry {}: continuous group ({} clauses) ===",
+                        index + 1,
+                        group.clauses.len()
+                    )
+                    .map_err(|error| error.to_string())?;
+                    for clause in &group.clauses {
+                        print_clause(output, index, clause)?;
+                    }
                 }
-            }
+                Group::Split(group) => {
+                    writeln!(
+                        output,
+                        "\n=== entry {}: split group ({} continuous groups) ===",
+                        index + 1,
+                        group.groups.len()
+                    )
+                    .map_err(|error| error.to_string())?;
+                }
+            },
             Entry::Comment(comment) => print_comment(output, index, comment)?,
         }
     }

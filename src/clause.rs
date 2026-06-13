@@ -13,6 +13,7 @@ pub struct Document<'source> {
 
 pub type ClauseRef<'source> = Arc<Clause<'source>>;
 pub type CommentRef<'source> = Arc<Comment<'source>>;
+pub type ContinuousGroupRef<'source> = Arc<ContinuousGroup<'source>>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Entry<'source> {
@@ -22,8 +23,19 @@ pub enum Entry<'source> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct Group<'source> {
+pub enum Group<'source> {
+    Continuous(ContinuousGroupRef<'source>),
+    Split(SplitGroup<'source>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ContinuousGroup<'source> {
     pub clauses: Vec<ClauseRef<'source>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SplitGroup<'source> {
+    pub groups: Vec<ContinuousGroupRef<'source>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -146,7 +158,18 @@ struct FactSignature<'source> {
 
 pub fn explore_document(source: &str) -> Document<'_> {
     let raw_clauses = split_raw_clauses(source);
-    let mut entries = explore_structural_entries(&raw_clauses);
+    let clauses: Vec<_> = raw_clauses
+        .iter()
+        .copied()
+        .map(explore_clause)
+        .map(Arc::new)
+        .collect();
+    let mut entries: Vec<_> = clauses.iter().cloned().map(Entry::Clause).collect();
+    entries.extend(
+        discover_groups(source, &clauses)
+            .into_iter()
+            .map(Entry::Group),
+    );
     entries.extend(
         find_comments(source)
             .into_iter()
@@ -157,40 +180,50 @@ pub fn explore_document(source: &str) -> Document<'_> {
     Document { entries }
 }
 
-fn explore_structural_entries<'source>(raw: &[RawClause<'source>]) -> Vec<Entry<'source>> {
-    let mut entries = Vec::new();
+fn discover_groups<'source>(
+    source: &'source str,
+    clauses: &[ClauseRef<'source>],
+) -> Vec<Group<'source>> {
+    let mut continuous = Vec::new();
     let mut index = 0;
-
-    while index < raw.len() {
-        let current = raw[index];
-        if current.broad == BroadClause::Fact {
-            let signature = fact_signature(current.source).expect("fact has signature");
-            let mut end = index + 1;
-            while end < raw.len()
-                && raw[end].broad == BroadClause::Fact
-                && fact_signature(raw[end].source) == Some(signature)
-            {
-                end += 1;
-            }
-            if end - index >= 2 {
-                entries.push(Entry::Group(Group {
-                    clauses: raw[index..end]
-                        .iter()
-                        .copied()
-                        .map(explore_clause)
-                        .map(Arc::new)
-                        .collect(),
-                }));
-                index = end;
-                continue;
-            }
+    while index < clauses.len() {
+        let Some(signature) = clause_signature(&clauses[index]) else {
+            index += 1;
+            continue;
+        };
+        let mut end = index + 1;
+        while end < clauses.len()
+            && clause_signature(&clauses[end]) == Some(signature)
+            && is_continuous(source, clauses[end - 1].span(), clauses[end].span())
+        {
+            end += 1;
         }
-
-        entries.push(Entry::Clause(Arc::new(explore_clause(current))));
-        index += 1;
+        if end - index >= 2 {
+            continuous.push(Arc::new(ContinuousGroup {
+                clauses: clauses[index..end].to_vec(),
+            }));
+        }
+        index = end;
     }
 
-    entries
+    let mut groups: Vec<_> = continuous.iter().cloned().map(Group::Continuous).collect();
+    let mut index = 0;
+    while index < continuous.len() {
+        let signature = clause_signature(&continuous[index].clauses[0]).expect("group signature");
+        let mut end = index + 1;
+        while end < continuous.len()
+            && clause_signature(&continuous[end].clauses[0]) == Some(signature)
+        {
+            end += 1;
+        }
+        if end - index >= 2 {
+            groups.push(Group::Split(SplitGroup {
+                groups: continuous[index..end].to_vec(),
+            }));
+        }
+        index = end;
+    }
+    groups
 }
 
 fn explore_clause(raw: RawClause<'_>) -> Clause<'_> {
@@ -458,6 +491,10 @@ fn classify_broad(source: &str) -> BroadClause {
 
 fn fact_signature(source: &str) -> Option<FactSignature<'_>> {
     let source = source.trim().strip_suffix('.')?.trim();
+    term_signature(source)
+}
+
+fn term_signature(source: &str) -> Option<FactSignature<'_>> {
     let bytes = source.as_bytes();
     let mut index = 0;
     let mut quote = None;
@@ -489,6 +526,37 @@ fn fact_signature(source: &str) -> Option<FactSignature<'_>> {
         name: source,
         arity: 0,
     })
+}
+
+fn clause_signature<'source>(clause: &Clause<'source>) -> Option<FactSignature<'source>> {
+    match clause {
+        Clause::Fact(fact) => Some(FactSignature {
+            name: fact.name,
+            arity: fact.arity,
+        }),
+        Clause::Predicate(_) => {
+            let source = clause.source();
+            let operator = [":-", "-->", "<=>", "==>"]
+                .iter()
+                .filter_map(|operator| source.find(operator))
+                .min()?;
+            term_signature(source[..operator].trim())
+        }
+        _ => None,
+    }
+}
+
+fn is_continuous(source: &str, left: Span, right: Span) -> bool {
+    let between = &source[left.end..right.start];
+    !between.contains('%')
+        && !between.contains("/*")
+        && !between
+            .split('\n')
+            .skip(1)
+            .take_while(|line| line.trim().is_empty())
+            .skip(1)
+            .next()
+            .is_some()
 }
 
 fn count_arguments(arguments: &str) -> usize {
@@ -594,13 +662,14 @@ impl Entry<'_> {
     pub fn start(&self) -> usize {
         match self {
             Self::Clause(clause) => clause.span().start,
-            Self::Group(group) => group.clauses[0].span().start,
+            Self::Group(Group::Continuous(group)) => group.clauses[0].span().start,
+            Self::Group(Group::Split(group)) => group.groups[0].clauses[0].span().start,
             Self::Comment(comment) => comment.span().start,
         }
     }
 }
 
-impl Clause<'_> {
+impl<'source> Clause<'source> {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Fact(_) => "fact",
@@ -616,7 +685,7 @@ impl Clause<'_> {
         }
     }
 
-    pub fn source(&self) -> &str {
+    pub fn source(&self) -> &'source str {
         match self {
             Self::Fact(value) => value.source,
             Self::Predicate(Predicate::Regular(value)) => value.source,
@@ -675,7 +744,9 @@ mod tests {
 
     #[test]
     fn builds_document_entries_and_groups_without_comments_affecting_structure() {
-        let document = explore_document("person(alice). % one\n% break\nperson(bob).\nother(x).");
+        let document = explore_document(
+            "person(alice).\nperson(bob).\n% break\nperson(carol).\nperson(dan).\nother(x).",
+        );
 
         assert_eq!(
             document
@@ -683,12 +754,16 @@ mod tests {
                 .iter()
                 .filter(|entry| matches!(entry, Entry::Group(_)))
                 .count(),
-            1
+            3
         );
-        let Entry::Group(group) = &document.entries[0] else {
-            panic!("matching facts should form the first entry")
+        let Some(Entry::Group(Group::Split(group))) = document
+            .entries
+            .iter()
+            .find(|entry| matches!(entry, Entry::Group(Group::Split(_))))
+        else {
+            panic!("separated matching facts need continuous groups before they can split")
         };
-        assert_eq!(group.clauses.len(), 2);
+        assert_eq!(group.groups.len(), 2);
     }
 
     #[test]
@@ -700,6 +775,39 @@ mod tests {
                 .entries
                 .iter()
                 .all(|entry| !matches!(entry, Entry::Group(_)))
+        );
+    }
+
+    #[test]
+    fn groups_reference_existing_clause_entities() {
+        let document = explore_document("person(alice).\nperson(bob).");
+        let clauses: Vec<_> = document
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Clause(clause) => Some(clause),
+                _ => None,
+            })
+            .collect();
+        let group = document.entries.iter().find_map(|entry| match entry {
+            Entry::Group(Group::Continuous(group)) => Some(group),
+            _ => None,
+        });
+
+        let group = group.expect("continuous group");
+        assert!(Arc::ptr_eq(clauses[0], &group.clauses[0]));
+        assert!(Arc::ptr_eq(clauses[1], &group.clauses[1]));
+    }
+
+    #[test]
+    fn groups_matching_predicates() {
+        let document = explore_document("person(X) :- human(X).\nperson(X) :- active(X).");
+
+        assert!(
+            document
+                .entries
+                .iter()
+                .any(|entry| matches!(entry, Entry::Group(Group::Continuous(_))))
         );
     }
 
