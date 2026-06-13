@@ -167,6 +167,7 @@ impl RenderBuffer {
     }
 
     pub fn finish(mut self) -> String {
+        self.align_assignments();
         self.flush_vertical_windows(true);
         self.apply_spacing();
         self.lines
@@ -265,6 +266,222 @@ impl RenderBuffer {
             }
         });
     }
+
+    fn align_assignments(&mut self) {
+        let mut windows: Vec<AssignmentWindow> = Vec::new();
+        for (line_index, line) in self.lines.iter().enumerate() {
+            let Some(assignment) = find_assignment(&line.text) else {
+                continue;
+            };
+            if let Some(window) = windows.iter_mut().rev().find(|window| {
+                window.operator == assignment.operator
+                    && window.indentation == assignment.indentation
+            }) && line.source_line <= window.end_line + 4
+            {
+                window.end_line = line.source_line;
+                window.members.push(AssignmentMember {
+                    line_index,
+                    assignment,
+                });
+            } else {
+                windows.push(AssignmentWindow {
+                    operator: assignment.operator,
+                    indentation: assignment.indentation,
+                    end_line: line.source_line,
+                    members: vec![AssignmentMember {
+                        line_index,
+                        assignment,
+                    }],
+                });
+            }
+        }
+
+        for window in windows
+            .into_iter()
+            .filter(|window| window.members.len() >= 2)
+        {
+            let operator_column = window
+                .members
+                .iter()
+                .map(|member| {
+                    member.assignment.left.chars().count()
+                        + usize::from(member.assignment.operator.is_attached())
+                })
+                .max()
+                .expect("assignment window member");
+            let numeric_width = window
+                .members
+                .iter()
+                .filter(|member| member.assignment.numeric)
+                .map(|member| member.assignment.value.chars().count())
+                .max()
+                .unwrap_or_default();
+            for member in window.members {
+                let assignment = member.assignment;
+                let value_padding = if assignment.numeric {
+                    numeric_width.saturating_sub(assignment.value.chars().count())
+                } else {
+                    0
+                };
+                self.lines[member.line_index].text = if assignment.operator.is_attached() {
+                    let prefix_width =
+                        assignment.left.chars().count() + assignment.operator.text().len();
+                    format!(
+                        "{}{}{}{}{}{}",
+                        assignment.left,
+                        assignment.operator.text(),
+                        " ".repeat(operator_column + 1 - prefix_width),
+                        " ".repeat(value_padding),
+                        assignment.value,
+                        assignment.suffix
+                    )
+                } else {
+                    let operator_padding =
+                        operator_column.saturating_sub(assignment.left.chars().count());
+                    format!(
+                        "{}{} {} {}{}{}",
+                        assignment.left,
+                        " ".repeat(operator_padding),
+                        assignment.operator.text(),
+                        " ".repeat(value_padding),
+                        assignment.value,
+                        assignment.suffix
+                    )
+                };
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AssignmentOperator {
+    Is,
+    Colon,
+    Equals,
+    Hyphen,
+}
+
+impl AssignmentOperator {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Is => "is",
+            Self::Colon => ":",
+            Self::Equals => "=",
+            Self::Hyphen => "-",
+        }
+    }
+
+    fn is_attached(self) -> bool {
+        matches!(self, Self::Colon | Self::Hyphen)
+    }
+}
+
+#[derive(Debug)]
+struct AssignmentWindow {
+    operator: AssignmentOperator,
+    indentation: usize,
+    end_line: usize,
+    members: Vec<AssignmentMember>,
+}
+
+#[derive(Debug)]
+struct AssignmentMember {
+    line_index: usize,
+    assignment: Assignment,
+}
+
+#[derive(Debug)]
+struct Assignment {
+    operator: AssignmentOperator,
+    indentation: usize,
+    left: String,
+    value: String,
+    suffix: String,
+    numeric: bool,
+}
+
+fn find_assignment(line: &str) -> Option<Assignment> {
+    let operator = find_assignment_operator(line)?;
+    let indentation = line
+        .chars()
+        .take_while(|character| character.is_whitespace())
+        .count();
+    let operator_text = operator.0.text();
+    let left = line[..operator.1].trim_end().to_owned();
+    let remainder = line[operator.1 + operator_text.len()..].trim_start();
+    let trimmed_end = remainder.trim_end_matches(char::is_whitespace);
+    let suffix_start = if trimmed_end.ends_with([',', '.', ';']) {
+        trimmed_end.len() - 1
+    } else {
+        trimmed_end.len()
+    };
+    let value = remainder[..suffix_start].trim().to_owned();
+    if left.trim().is_empty() || value.is_empty() {
+        return None;
+    }
+    let suffix = remainder[suffix_start..].trim().to_owned();
+    let numeric = value.parse::<f64>().is_ok();
+    Some(Assignment {
+        operator: operator.0,
+        indentation,
+        left,
+        value,
+        suffix,
+        numeric,
+    })
+}
+
+fn find_assignment_operator(line: &str) -> Option<(AssignmentOperator, usize)> {
+    let bytes = line.as_bytes();
+    let mut quote = None;
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if let Some(delimiter) = quote {
+            if byte == b'\\' {
+                index += usize::min(2, bytes.len() - index);
+                continue;
+            }
+            if byte == delimiter {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match byte {
+            b'\'' | b'"' | b'`' => quote = Some(byte),
+            b'i' if line[index..].starts_with("is")
+                && bytes
+                    .get(index.wrapping_sub(1))
+                    .is_none_or(|byte| byte.is_ascii_whitespace())
+                && bytes
+                    .get(index + 2)
+                    .is_some_and(|byte| byte.is_ascii_whitespace()) =>
+            {
+                return Some((AssignmentOperator::Is, index));
+            }
+            b':' if bytes.get(index + 1) != Some(&b'-') => {
+                return Some((AssignmentOperator::Colon, index));
+            }
+            b'=' if bytes
+                .get(index.wrapping_sub(1))
+                .is_none_or(|byte| !matches!(byte, b'<' | b'>' | b'=' | b'\\' | b':'))
+                && bytes
+                    .get(index + 1)
+                    .is_none_or(|byte| !matches!(byte, b'=' | b'<' | b'>' | b':')) =>
+            {
+                return Some((AssignmentOperator::Equals, index));
+            }
+            b'-' if bytes.get(index + 1) != Some(&b'>')
+                && bytes.get(index.wrapping_sub(1)) != Some(&b':') =>
+            {
+                return Some((AssignmentOperator::Hyphen, index));
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
 }
 
 fn format_multiline_brackets(source: &str) -> String {
@@ -748,6 +965,42 @@ mod tests {
         let once = render("value([a,b,\nc,d,e]).");
 
         assert_eq!(render(&once), once);
+    }
+
+    #[test]
+    fn aligns_assignment_operators_and_numeric_values() {
+        let once = render(
+            "values :- A= 123,\nB = 2,\nC = 3,\n\n% Hi there!\n\nD = 4,\nEvening = 5,\nFour = 6.",
+        );
+        assert_eq!(
+            once,
+            "values :-\n    A       = 123,\n    B       =   2,\n    C       =   3,\n\n% Hi there!\n\n    D       =   4,\n    Evening =   5,\n    Four    =   6."
+        );
+        assert_eq!(render(&once), once);
+    }
+
+    #[test]
+    fn aligns_dictionary_values() {
+        assert_eq!(
+            render("value :- ST = #{\nstep: 0,\nhistory: [],\ncurrent: none,\nlogged: false\n}."),
+            "value :-\n    ST = #{\n        step:    0,\n        history: [],\n        current: none,\n        logged:  false\n    }."
+        );
+    }
+
+    #[test]
+    fn assignment_alignment_is_separate_by_operator_type() {
+        assert_eq!(
+            render("value :- One is 1,\nSeven is 9,\nshort-item,\nlonger-value."),
+            "value :-\n    One   is 1,\n    Seven is 9,\n    short-  item,\n    longer- value."
+        );
+    }
+
+    #[test]
+    fn assignment_alignment_requires_matching_indentation() {
+        assert_eq!(
+            render("value :- inline(#{long_key: value}),\nDict = #{\na: one,\nb: two\n}."),
+            "value :-\n    inline(#{long_key: value}),\n    Dict = #{\n        a: one,\n        b: two\n    }."
+        );
     }
 
     #[test]
