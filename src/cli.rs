@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use crate::clause::{
-    Clause, Comment, Document, Entry, ExploreOptions, Group, explore_document_with_options,
-    explore_document,
+    CHRPredicate, Clause, Comment, Document, Entry, ExploreOptions, Group, Predicate,
+    explore_document, explore_document_with_options,
 };
 
 #[derive(Debug, Default)]
@@ -123,7 +123,8 @@ fn print_document(output: &mut impl Write, document: &Document<'_>) -> Result<()
                     )
                     .map_err(|error| error.to_string())?;
                     for clause in &group.clauses {
-                        print_clause(output, index, clause)?;
+                        writeln!(output, "  references {}", clause_reference(clause))
+                            .map_err(|error| error.to_string())?;
                     }
                 }
                 Group::Split(group) => {
@@ -134,6 +135,18 @@ fn print_document(output: &mut impl Write, document: &Document<'_>) -> Result<()
                         group.groups.len()
                     )
                     .map_err(|error| error.to_string())?;
+                    for continuous in &group.groups {
+                        let first = continuous.clauses.first().expect("continuous group member");
+                        let last = continuous.clauses.last().expect("continuous group member");
+                        writeln!(
+                            output,
+                            "  references continuous-group@{}..{} ({} clauses)",
+                            first.span().start,
+                            last.span().end,
+                            continuous.clauses.len()
+                        )
+                        .map_err(|error| error.to_string())?;
+                    }
                 }
             },
             Entry::Comment(comment) => print_comment(output, index, comment)?,
@@ -153,6 +166,22 @@ fn print_clause(output: &mut impl Write, index: usize, clause: &Clause<'_>) -> R
         span.end_line,
         clause.source().trim()
     )
+    .map_err(|error| error.to_string())?;
+    match clause {
+        Clause::Fact(fact) => {
+            writeln!(
+                output,
+                "  fact.name={:?}\n  fact.arity={}",
+                fact.name, fact.arity
+            )
+        }
+        Clause::Predicate(predicate) => {
+            writeln!(output, "  predicate.kind={}", predicate_label(predicate))
+        }
+        Clause::Query(_) => writeln!(output, "  query"),
+        Clause::Initialization(_) => writeln!(output, "  initialization"),
+        Clause::Macro(_) => writeln!(output, "  macro-clause"),
+    }
     .map_err(|error| error.to_string())
 }
 
@@ -173,7 +202,48 @@ fn print_comment(
             .source()
             .map_or_else(String::new, |source| format!("\n{source}"))
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    match comment {
+        Comment::Inline(_) | Comment::Line(_) => Ok(()),
+        Comment::Vertical(comment) => {
+            for member in &comment.comments {
+                writeln!(
+                    output,
+                    "  references inline-comment@{}..{}",
+                    member.span.start, member.span.end
+                )
+                .map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        }
+        Comment::Block(comment) => {
+            for member in &comment.comments {
+                writeln!(
+                    output,
+                    "  references line-comment@{}..{}",
+                    member.span.start, member.span.end
+                )
+                .map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn clause_reference(clause: &Clause<'_>) -> String {
+    let span = clause.span();
+    format!("{}@{}..{}", clause.label(), span.start, span.end)
+}
+
+fn predicate_label(predicate: &Predicate<'_>) -> &'static str {
+    match predicate {
+        Predicate::Regular(_) => "regular",
+        Predicate::DCG(_) => "dcg",
+        Predicate::Macro(_) => "macro",
+        Predicate::CHR(CHRPredicate::OneSided(_)) => "chr.one-sided",
+        Predicate::CHR(CHRPredicate::Simplification(_)) => "chr.simplification",
+        Predicate::CHR(CHRPredicate::Simpagation(_)) => "chr.simpagation",
+    }
 }
 
 #[cfg(test)]
@@ -194,5 +264,17 @@ mod tests {
         assert!(args.write);
         assert!(args.swi);
         assert_eq!(args.input, Some(PathBuf::from("input.pl")));
+    }
+
+    #[test]
+    fn debug_renders_entities_and_references() {
+        let source = "person(a).\nperson(b).\n% one\n% two\n";
+        let debug = render_debug(source, ExploreOptions::default()).unwrap();
+
+        assert!(debug.contains("fact.name=\"person\""));
+        assert!(debug.contains("continuous group"));
+        assert!(debug.contains("references fact@"));
+        assert!(debug.contains("block comment"));
+        assert!(debug.contains("references line-comment@"));
     }
 }
