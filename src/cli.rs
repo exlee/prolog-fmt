@@ -4,8 +4,8 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::clause::{
-    CHRPredicate, Clause, Comment, Document, Entry, ExploreOptions, Group, Predicate,
+use crate::item::{
+    CHRPredicate, Comment, Document, Entry, ExploreOptions, Group, Item, Predicate,
     explore_document, explore_document_with_options,
 };
 
@@ -77,7 +77,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--swi" => parsed.swi = true,
             "-h" | "--help" => {
                 println!(
-                    "Usage: prolog-fmt [OPTIONS] [FILE]\n\nOptions:\n  -w, --write  Write result to FILE\n  -d, --debug  Show detected clauses\n      --swi    Enable SWI-Prolog extensions\n  -h, --help   Print help"
+                    "Usage: prolog-fmt [OPTIONS] [FILE]\n\nOptions:\n  -w, --write  Write result to FILE\n  -d, --debug  Show detected items\n      --swi    Enable SWI-Prolog extensions\n  -h, --help   Print help"
                 );
                 std::process::exit(0);
             }
@@ -109,11 +109,11 @@ fn render_debug(source: &str, options: ExploreOptions) -> Result<String, String>
 }
 
 fn print_document(output: &mut impl Write, document: &Document<'_>) -> Result<(), String> {
-    let clauses: Vec<_> = document
+    let items: Vec<_> = document
         .entries
         .iter()
         .filter_map(|entry| match entry {
-            Entry::Clause(clause) => Some(clause),
+            Entry::Item(item) => Some(item),
             _ => None,
         })
         .collect();
@@ -134,9 +134,9 @@ fn print_document(output: &mut impl Write, document: &Document<'_>) -> Result<()
         })
         .collect();
 
-    writeln!(output, "clauses: {}", clauses.len()).map_err(|error| error.to_string())?;
-    for (index, clause) in clauses.into_iter().enumerate() {
-        print_clause(output, index, clause)?;
+    writeln!(output, "items: {}", items.len()).map_err(|error| error.to_string())?;
+    for (index, item) in items.into_iter().enumerate() {
+        print_item(output, index, item)?;
     }
 
     writeln!(output, "\ngroups: {}", groups.len()).map_err(|error| error.to_string())?;
@@ -156,15 +156,15 @@ fn print_group(output: &mut impl Write, index: usize, group: &Group<'_>) -> Resu
         Group::Continuous(group) => {
             writeln!(
                 output,
-                "\n=== group {}: continuous group ({} clauses) ===",
+                "\n=== group {}: continuous group ({} items) ===",
                 index + 1,
-                group.clauses.len()
+                group.items.len()
             )
             .map_err(|error| error.to_string())?;
-            for clause in &group.clauses {
-                writeln!(output, "  references {}", clause_reference(clause))
+            for item in &group.items {
+                writeln!(output, "  references {}", item_reference(item))
                     .map_err(|error| error.to_string())?;
-                print_referenced_source(output, clause.source())?;
+                print_referenced_source(output, item.source())?;
             }
         }
         Group::Split(group) => {
@@ -176,20 +176,20 @@ fn print_group(output: &mut impl Write, index: usize, group: &Group<'_>) -> Resu
             )
             .map_err(|error| error.to_string())?;
             for continuous in &group.groups {
-                let first = continuous.clauses.first().expect("continuous group member");
-                let last = continuous.clauses.last().expect("continuous group member");
+                let first = continuous.items.first().expect("continuous group member");
+                let last = continuous.items.last().expect("continuous group member");
                 writeln!(
                     output,
-                    "  references continuous-group@{}..{} ({} clauses)",
+                    "  references continuous-group@{}..{} ({} items)",
                     first.span().start,
                     last.span().end,
-                    continuous.clauses.len()
+                    continuous.items.len()
                 )
                 .map_err(|error| error.to_string())?;
-                for clause in &continuous.clauses {
-                    writeln!(output, "    references {}", clause_reference(clause))
+                for item in &continuous.items {
+                    writeln!(output, "    references {}", item_reference(item))
                         .map_err(|error| error.to_string())?;
-                    print_referenced_source(output, clause.source())?;
+                    print_referenced_source(output, item.source())?;
                 }
             }
         }
@@ -197,32 +197,32 @@ fn print_group(output: &mut impl Write, index: usize, group: &Group<'_>) -> Resu
     Ok(())
 }
 
-fn print_clause(output: &mut impl Write, index: usize, clause: &Clause<'_>) -> Result<(), String> {
-    let span = clause.span();
+fn print_item(output: &mut impl Write, index: usize, item: &Item<'_>) -> Result<(), String> {
+    let span = item.span();
     writeln!(
         output,
-        "\n--- clause {}: {} (lines {}-{}) ---\n{}",
+        "\n--- item {}: {} (lines {}-{}) ---\n{}",
         index + 1,
-        clause.label(),
+        item.label(),
         span.start_line,
         span.end_line,
-        clause.source().trim()
+        item.source().trim()
     )
     .map_err(|error| error.to_string())?;
-    match clause {
-        Clause::Fact(fact) => {
+    match item {
+        Item::Fact(fact) => {
             writeln!(
                 output,
                 "  fact.name={:?}\n  fact.arity={}",
                 fact.name, fact.arity
             )
         }
-        Clause::Predicate(predicate) => {
+        Item::Predicate(predicate) => {
             writeln!(output, "  predicate.kind={}", predicate_label(predicate))
         }
-        Clause::Query(_) => writeln!(output, "  query"),
-        Clause::Initialization(_) => writeln!(output, "  initialization"),
-        Clause::Macro(_) => writeln!(output, "  macro-clause"),
+        Item::Query(_) => writeln!(output, "  query"),
+        Item::Initialization(_) => writeln!(output, "  initialization"),
+        Item::Macro(_) => writeln!(output, "  macro-item"),
     }
     .map_err(|error| error.to_string())
 }
@@ -274,9 +274,9 @@ fn print_comment(
     }
 }
 
-fn clause_reference(clause: &Clause<'_>) -> String {
-    let span = clause.span();
-    format!("{}@{}..{}", clause.label(), span.start, span.end)
+fn item_reference(item: &Item<'_>) -> String {
+    let span = item.span();
+    format!("{}@{}..{}", item.label(), span.start, span.end)
 }
 
 fn print_referenced_source(output: &mut impl Write, source: &str) -> Result<(), String> {
@@ -329,7 +329,7 @@ mod tests {
         assert!(debug.contains("block comment"));
         assert!(debug.contains("references line-comment@"));
         assert!(debug.contains("| % one"));
-        assert!(debug.starts_with("clauses: 2\n"));
+        assert!(debug.starts_with("items: 2\n"));
         assert!(!debug.contains("entry "));
         assert!(debug.contains("\ncomments: 3\n"));
     }

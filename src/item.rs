@@ -16,7 +16,7 @@ pub struct ExploreOptions {
     pub swi: bool,
 }
 
-pub type ClauseRef<'source> = Arc<Clause<'source>>;
+pub type ItemRef<'source> = Arc<Item<'source>>;
 pub type CommentRef<'source> = Arc<Comment<'source>>;
 pub type ContinuousGroupRef<'source> = Arc<ContinuousGroup<'source>>;
 pub type InlineCommentRef<'source> = Arc<InlineComment<'source>>;
@@ -24,7 +24,7 @@ pub type LineCommentRef<'source> = Arc<LineComment<'source>>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Entry<'source> {
-    Clause(ClauseRef<'source>),
+    Item(ItemRef<'source>),
     Group(Group<'source>),
     Comment(CommentRef<'source>),
 }
@@ -37,7 +37,7 @@ pub enum Group<'source> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ContinuousGroup<'source> {
-    pub clauses: Vec<ClauseRef<'source>>,
+    pub items: Vec<ItemRef<'source>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -76,12 +76,12 @@ pub struct LineComment<'source> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Clause<'source> {
+pub enum Item<'source> {
     Fact(Fact<'source>),
     Predicate(Predicate<'source>),
     Query(Query<'source>),
     Initialization(Initialization<'source>),
-    Macro(MacroClause<'source>),
+    Macro(MacroItem<'source>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -150,7 +150,7 @@ pub struct Initialization<'source> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct MacroClause<'source> {
+pub struct MacroItem<'source> {
     pub source: &'source str,
     pub span: Span,
 }
@@ -162,7 +162,7 @@ pub struct MacroPredicate<'source> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BroadClause {
+enum BroadItem {
     Fact,
     Predicate,
     MacroPredicate,
@@ -172,10 +172,10 @@ enum BroadClause {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct RawClause<'source> {
+struct RawItem<'source> {
     source: &'source str,
     span: Span,
-    broad: BroadClause,
+    broad: BroadItem,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,46 +195,46 @@ pub fn explore_document(source: &str) -> Document<'_> {
 }
 
 pub fn explore_document_with_options(source: &str, options: ExploreOptions) -> Document<'_> {
-    let raw_clauses = split_raw_clauses(source, options);
-    let clauses: Vec<_> = raw_clauses
+    let raw_items = split_raw_items(source, options);
+    let items: Vec<_> = raw_items
         .iter()
         .copied()
-        .map(explore_clause)
+        .map(explore_item)
         .map(Arc::new)
         .collect();
     let (groups, comments) = std::thread::scope(|scope| {
-        let groups = scope.spawn(|| discover_groups(&clauses));
-        let comments = scope.spawn(|| find_comments(source, &clauses));
+        let groups = scope.spawn(|| discover_groups(&items));
+        let comments = scope.spawn(|| find_comments(source, &items));
         (
             groups.join().expect("group discovery task failed"),
             comments.join().expect("comment discovery task failed"),
         )
     });
-    let mut entries: Vec<_> = clauses.iter().cloned().map(Entry::Clause).collect();
+    let mut entries: Vec<_> = items.iter().cloned().map(Entry::Item).collect();
     entries.extend(groups.into_iter().map(Entry::Group));
     entries.extend(comments.into_iter().map(Entry::Comment));
     entries.sort_by_key(Entry::start);
     Document { entries }
 }
 
-fn discover_groups<'source>(clauses: &[ClauseRef<'source>]) -> Vec<Group<'source>> {
+fn discover_groups<'source>(items: &[ItemRef<'source>]) -> Vec<Group<'source>> {
     let mut continuous = Vec::new();
     let mut index = 0;
-    while index < clauses.len() {
-        let Some(signature) = clause_signature(&clauses[index]) else {
+    while index < items.len() {
+        let Some(signature) = item_signature(&items[index]) else {
             index += 1;
             continue;
         };
         let mut end = index + 1;
-        while end < clauses.len()
-            && clause_signature(&clauses[end]) == Some(signature)
-            && clauses[end].span().start_line <= clauses[end - 1].span().end_line + 1
+        while end < items.len()
+            && item_signature(&items[end]) == Some(signature)
+            && items[end].span().start_line <= items[end - 1].span().end_line + 1
         {
             end += 1;
         }
         if end - index >= 2 {
             continuous.push(Arc::new(ContinuousGroup {
-                clauses: clauses[index..end].to_vec(),
+                items: items[index..end].to_vec(),
             }));
         }
         index = end;
@@ -243,11 +243,11 @@ fn discover_groups<'source>(clauses: &[ClauseRef<'source>]) -> Vec<Group<'source
     let mut groups: Vec<_> = continuous.iter().cloned().map(Group::Continuous).collect();
     let mut index = 0;
     while index < continuous.len() {
-        let signature = clause_signature(&continuous[index].clauses[0]).expect("group signature");
+        let signature = item_signature(&continuous[index].items[0]).expect("group signature");
         let mut end = index + 1;
         while end < continuous.len()
             && matches!(signature, GroupSignature::Callable(_))
-            && clause_signature(&continuous[end].clauses[0]) == Some(signature)
+            && item_signature(&continuous[end].items[0]) == Some(signature)
         {
             end += 1;
         }
@@ -261,38 +261,38 @@ fn discover_groups<'source>(clauses: &[ClauseRef<'source>]) -> Vec<Group<'source
     groups
 }
 
-fn explore_clause(raw: RawClause<'_>) -> Clause<'_> {
+fn explore_item(raw: RawItem<'_>) -> Item<'_> {
     match raw.broad {
-        BroadClause::Fact => {
+        BroadItem::Fact => {
             let signature = fact_signature(raw.source).expect("fact has signature");
-            Clause::Fact(Fact {
+            Item::Fact(Fact {
                 source: raw.source,
                 span: raw.span,
                 name: signature.name,
                 arity: signature.arity,
             })
         }
-        BroadClause::Predicate => Clause::Predicate(explore_predicate(raw)),
-        BroadClause::MacroPredicate => Clause::Predicate(Predicate::Macro(MacroPredicate {
+        BroadItem::Predicate => Item::Predicate(explore_predicate(raw)),
+        BroadItem::MacroPredicate => Item::Predicate(Predicate::Macro(MacroPredicate {
             source: raw.source,
             span: raw.span,
         })),
-        BroadClause::Query => Clause::Query(Query {
+        BroadItem::Query => Item::Query(Query {
             source: raw.source,
             span: raw.span,
         }),
-        BroadClause::Initialization => Clause::Initialization(Initialization {
+        BroadItem::Initialization => Item::Initialization(Initialization {
             source: raw.source,
             span: raw.span,
         }),
-        BroadClause::Macro => Clause::Macro(MacroClause {
+        BroadItem::Macro => Item::Macro(MacroItem {
             source: raw.source,
             span: raw.span,
         }),
     }
 }
 
-fn explore_predicate(raw: RawClause<'_>) -> Predicate<'_> {
+fn explore_predicate(raw: RawItem<'_>) -> Predicate<'_> {
     let significant = significant_top_level(raw.source);
     if contains_operator(&significant, b"-->") {
         Predicate::DCG(DCGPredicate {
@@ -324,9 +324,9 @@ fn explore_predicate(raw: RawClause<'_>) -> Predicate<'_> {
     }
 }
 
-fn split_raw_clauses(source: &str, options: ExploreOptions) -> Vec<RawClause<'_>> {
+fn split_raw_items(source: &str, options: ExploreOptions) -> Vec<RawItem<'_>> {
     let bytes = source.as_bytes();
-    let mut clauses = Vec::new();
+    let mut items = Vec::new();
     let mut start = None;
     let mut index = 0;
     let mut line = 1;
@@ -384,19 +384,19 @@ fn split_raw_clauses(source: &str, options: ExploreOptions) -> Vec<RawClause<'_>
                 b')' | b']' | b'}' => {
                     nesting.pop();
                 }
-                b'.' if nesting.is_empty() && is_clause_terminator(bytes, index) => {
+                b'.' if nesting.is_empty() && is_item_terminator(bytes, index) => {
                     if let Some((start, start_line)) = start {
                         let end = index + 1;
-                        let clause_source = &source[start..end];
-                        clauses.push(RawClause {
-                            source: clause_source,
+                        let item_source = &source[start..end];
+                        items.push(RawItem {
+                            source: item_source,
                             span: Span {
                                 start,
                                 end,
                                 start_line,
                                 end_line: line,
                             },
-                            broad: classify_broad(clause_source, options),
+                            broad: classify_broad(item_source, options),
                         });
                     }
                     start = None;
@@ -413,28 +413,28 @@ fn split_raw_clauses(source: &str, options: ExploreOptions) -> Vec<RawClause<'_>
     }
 
     if let Some((start, start_line)) = start {
-        let clause_source = &source[start..];
-        clauses.push(RawClause {
-            source: clause_source,
+        let item_source = &source[start..];
+        items.push(RawItem {
+            source: item_source,
             span: Span {
                 start,
                 end: source.len(),
                 start_line,
                 end_line: line,
             },
-            broad: classify_broad(clause_source, options),
+            broad: classify_broad(item_source, options),
         });
     }
-    clauses
+    items
 }
 
 fn find_comments<'source>(
     source: &'source str,
-    clauses: &[ClauseRef<'source>],
+    items: &[ItemRef<'source>],
 ) -> Vec<CommentRef<'source>> {
     let (mut line_comments, inline_comments) = std::thread::scope(|scope| {
         let line_comments = scope.spawn(|| find_line_comments(source));
-        let inline_comments = scope.spawn(|| find_inline_comments(source, clauses));
+        let inline_comments = scope.spawn(|| find_inline_comments(source, items));
         (
             line_comments.join().expect("line comment search failed"),
             inline_comments
@@ -463,12 +463,12 @@ fn find_line_comments(source: &str) -> Vec<Comment<'_>> {
 
 fn find_inline_comments<'source>(
     source: &'source str,
-    clauses: &[ClauseRef<'source>],
+    items: &[ItemRef<'source>],
 ) -> Vec<Comment<'source>> {
-    clauses
+    items
         .iter()
-        .flat_map(|clause| {
-            let span = clause.span();
+        .flat_map(|item| {
+            let span = item.span();
             let line_end = source[span.end..]
                 .find('\n')
                 .map_or(source.len(), |offset| span.end + offset);
@@ -608,25 +608,25 @@ fn discover_composite_comments<'source>(comments: &[Comment<'source>]) -> Vec<Co
     composites
 }
 
-fn classify_broad(source: &str, options: ExploreOptions) -> BroadClause {
+fn classify_broad(source: &str, options: ExploreOptions) -> BroadItem {
     let significant = significant_top_level(source);
     if options.swi && source.trim_start().starts_with("#define") {
         if contains_operator(&significant, b":-") {
-            BroadClause::MacroPredicate
+            BroadItem::MacroPredicate
         } else {
-            BroadClause::Macro
+            BroadItem::Macro
         }
     } else if significant.starts_with(b"?-") {
-        BroadClause::Query
+        BroadItem::Query
     } else if significant.starts_with(b":-") {
-        BroadClause::Initialization
+        BroadItem::Initialization
     } else if [b":-".as_slice(), b"<=>", b"==>", b"-->"]
         .iter()
         .any(|operator| contains_operator(&significant, operator))
     {
-        BroadClause::Predicate
+        BroadItem::Predicate
     } else {
-        BroadClause::Fact
+        BroadItem::Fact
     }
 }
 
@@ -669,21 +669,21 @@ fn term_signature(source: &str) -> Option<FactSignature<'_>> {
     })
 }
 
-fn clause_signature<'source>(clause: &Clause<'source>) -> Option<GroupSignature<'source>> {
-    match clause {
-        Clause::Fact(fact) => Some(GroupSignature::Callable(FactSignature {
+fn item_signature<'source>(item: &Item<'source>) -> Option<GroupSignature<'source>> {
+    match item {
+        Item::Fact(fact) => Some(GroupSignature::Callable(FactSignature {
             name: fact.name,
             arity: fact.arity,
         })),
-        Clause::Predicate(_) => {
-            let source = clause.source();
+        Item::Predicate(_) => {
+            let source = item.source();
             let operator = [":-", "-->", "<=>", "==>"]
                 .iter()
                 .filter_map(|operator| source.find(operator))
                 .min()?;
             term_signature(source[..operator].trim()).map(GroupSignature::Callable)
         }
-        Clause::Initialization(_) => Some(GroupSignature::Initialization),
+        Item::Initialization(_) => Some(GroupSignature::Initialization),
         _ => None,
     }
 }
@@ -755,7 +755,7 @@ fn contains_operator(bytes: &[u8], operator: &[u8]) -> bool {
         .any(|window| window == operator)
 }
 
-fn is_clause_terminator(bytes: &[u8], index: usize) -> bool {
+fn is_item_terminator(bytes: &[u8], index: usize) -> bool {
     if index > 0 && is_graphic_token_char(bytes[index - 1]) {
         return false;
     }
@@ -790,15 +790,15 @@ fn is_graphic_token_char(byte: u8) -> bool {
 impl Entry<'_> {
     pub fn start(&self) -> usize {
         match self {
-            Self::Clause(clause) => clause.span().start,
-            Self::Group(Group::Continuous(group)) => group.clauses[0].span().start,
-            Self::Group(Group::Split(group)) => group.groups[0].clauses[0].span().start,
+            Self::Item(item) => item.span().start,
+            Self::Group(Group::Continuous(group)) => group.items[0].span().start,
+            Self::Group(Group::Split(group)) => group.groups[0].items[0].span().start,
             Self::Comment(comment) => comment.span().start,
         }
     }
 }
 
-impl<'source> Clause<'source> {
+impl<'source> Item<'source> {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Fact(_) => "fact",
@@ -812,7 +812,7 @@ impl<'source> Clause<'source> {
             Self::Predicate(Predicate::Macro(_)) => "macro predicate",
             Self::Query(_) => "query",
             Self::Initialization(_) => "initialization",
-            Self::Macro(_) => "macro clause",
+            Self::Macro(_) => "macro item",
         }
     }
 
@@ -923,7 +923,7 @@ mod tests {
     }
 
     #[test]
-    fn group_always_contains_at_least_two_clauses() {
+    fn group_always_contains_at_least_two_items() {
         let document = explore_document("person(alice).\nother(bob).");
 
         assert!(
@@ -935,13 +935,13 @@ mod tests {
     }
 
     #[test]
-    fn groups_reference_existing_clause_entities() {
+    fn groups_reference_existing_item_entities() {
         let document = explore_document("person(alice).\nperson(bob).");
-        let clauses: Vec<_> = document
+        let items: Vec<_> = document
             .entries
             .iter()
             .filter_map(|entry| match entry {
-                Entry::Clause(clause) => Some(clause),
+                Entry::Item(item) => Some(item),
                 _ => None,
             })
             .collect();
@@ -951,8 +951,8 @@ mod tests {
         });
 
         let group = group.expect("continuous group");
-        assert!(Arc::ptr_eq(clauses[0], &group.clauses[0]));
-        assert!(Arc::ptr_eq(clauses[1], &group.clauses[1]));
+        assert!(Arc::ptr_eq(items[0], &group.items[0]));
+        assert!(Arc::ptr_eq(items[1], &group.items[1]));
     }
 
     #[test]
@@ -968,7 +968,7 @@ mod tests {
     }
 
     #[test]
-    fn groups_continuous_initialization_clauses() {
+    fn groups_continuous_initialization_items() {
         let document = explore_document(
             ":- use_module(a).\n:- use_module(b).\n\n:- initialization(main).\n:- setting(value).",
         );
@@ -982,8 +982,8 @@ mod tests {
             .collect();
 
         assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0].clauses.len(), 2);
-        assert_eq!(groups[1].clauses.len(), 2);
+        assert_eq!(groups[0].items.len(), 2);
+        assert_eq!(groups[1].items.len(), 2);
         assert!(
             document
                 .entries
@@ -1011,7 +1011,7 @@ mod tests {
             _ => None,
         });
 
-        assert_eq!(group.expect("continuous fact group").clauses.len(), 9);
+        assert_eq!(group.expect("continuous fact group").items.len(), 9);
         assert_eq!(vertical.expect("vertical inline comment").comments.len(), 9);
     }
 
@@ -1020,17 +1020,17 @@ mod tests {
         let document = explore_document(
             "regular(X) :- value(X).\nsentence --> noun.\nkept(X) ==> body(X).\nremove(X) <=> body(X).\nnegated(X) <=> \\+ body(X).\nkeep(X) \\ remove(X) <=> body(X).",
         );
-        let clauses: Vec<_> = document
+        let items: Vec<_> = document
             .entries
             .iter()
             .filter_map(|entry| match entry {
-                Entry::Clause(clause) => Some(clause.label()),
+                Entry::Item(item) => Some(item.label()),
                 _ => None,
             })
             .collect();
 
         assert_eq!(
-            clauses,
+            items,
             [
                 "regular predicate",
                 "DCG predicate",
@@ -1081,46 +1081,46 @@ mod tests {
     }
 
     #[test]
-    fn inline_comment_does_not_split_clause() {
+    fn inline_comment_does_not_split_item() {
         let document = explore_document("person(X) :- human(X), % explanation\n active(X).");
-        let clauses: Vec<_> = document
+        let items: Vec<_> = document
             .entries
             .iter()
-            .filter(|entry| matches!(entry, Entry::Clause(_)))
+            .filter(|entry| matches!(entry, Entry::Item(_)))
             .collect();
 
-        assert_eq!(clauses.len(), 1);
+        assert_eq!(items.len(), 1);
     }
 
     #[test]
-    fn comments_are_ignored_during_clause_discovery() {
+    fn comments_are_ignored_during_item_discovery() {
         let document = explore_document(
             "% heading\n/* before */\n\nfact. % after\npredicate(X) :- % middle\n body(X).",
         );
-        let clauses: Vec<_> = document
+        let items: Vec<_> = document
             .entries
             .iter()
             .filter_map(|entry| match entry {
-                Entry::Clause(clause) => Some(clause),
+                Entry::Item(item) => Some(item),
                 _ => None,
             })
             .collect();
 
-        assert_eq!(clauses.len(), 2);
-        assert_eq!(clauses[0].source(), "fact.");
-        assert_eq!(clauses[0].span().start_line, 4);
-        assert_eq!(clauses[1].source(), "predicate(X) :- % middle\n body(X).");
-        assert_eq!(clauses[1].span().start_line, 5);
-        assert_eq!(clauses[1].span().end_line, 6);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].source(), "fact.");
+        assert_eq!(items[0].span().start_line, 4);
+        assert_eq!(items[1].source(), "predicate(X) :- % middle\n body(X).");
+        assert_eq!(items[1].span().start_line, 5);
+        assert_eq!(items[1].span().end_line, 6);
     }
 
     #[test]
     fn counts_nested_fact_arguments() {
         let document = explore_document("person(alice, address(city, street)).");
-        let Entry::Clause(clause) = &document.entries[0] else {
-            panic!("expected clause")
+        let Entry::Item(item) = &document.entries[0] else {
+            panic!("expected item")
         };
-        let Clause::Fact(fact) = clause.as_ref() else {
+        let Item::Fact(fact) = item.as_ref() else {
             panic!("expected fact")
         };
 
@@ -1135,16 +1135,16 @@ mod tests {
 
         assert!(regular.entries.iter().all(|entry| !matches!(
             entry,
-            Entry::Clause(clause)
-                if matches!(clause.as_ref(), Clause::Macro(_) | Clause::Predicate(Predicate::Macro(_)))
+            Entry::Item(item)
+                if matches!(item.as_ref(), Item::Macro(_) | Item::Predicate(Predicate::Macro(_)))
         )));
         assert!(swi.entries.iter().any(
-            |entry| matches!(entry, Entry::Clause(clause) if matches!(clause.as_ref(), Clause::Macro(_)))
+            |entry| matches!(entry, Entry::Item(item) if matches!(item.as_ref(), Item::Macro(_)))
         ));
         assert!(swi.entries.iter().any(|entry| matches!(
             entry,
-            Entry::Clause(clause)
-                if matches!(clause.as_ref(), Clause::Predicate(Predicate::Macro(_)))
+            Entry::Item(item)
+                if matches!(item.as_ref(), Item::Predicate(Predicate::Macro(_)))
         )));
     }
 }
