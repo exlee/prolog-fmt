@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::clause::{AnalyzedItem, Clause, Comment, group_clauses};
+use crate::clause::{Clause, Comment, Document, Entry, explore_document};
 
 #[derive(Debug, Default)]
 struct Args {
@@ -91,69 +91,64 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
 }
 
 fn render_debug(source: &str) -> Result<String, String> {
-    let items = group_clauses(source);
+    let document = explore_document(source);
     let mut output = Vec::new();
 
-    writeln!(&mut output, "items: {}", items.len()).map_err(|error| error.to_string())?;
-    for (index, item) in items.iter().enumerate() {
-        match item {
-            AnalyzedItem::Clause(clause) => print_clause(&mut output, index, clause)?,
-            AnalyzedItem::Group(group) => {
-                writeln!(
-                    output,
-                    "\n=== item {}: facts {}/{} group, continuation={} ===",
-                    index + 1,
-                    group.signature.name,
-                    group.signature.arity,
-                    group.continuation
-                )
-                .map_err(|error| error.to_string())?;
-                for item in &group.items {
-                    match item {
-                        crate::clause::ClauseGroupItem::Clause(clause) => {
-                            print_clause(&mut output, index, clause)?;
-                        }
-                        crate::clause::ClauseGroupItem::Comment(comment) => {
-                            print_comment(&mut output, comment)?;
-                        }
-                    }
-                }
-            }
-            AnalyzedItem::Comments(group) => {
-                writeln!(output, "\n=== item {}: comments ===", index + 1)
-                    .map_err(|error| error.to_string())?;
-                for comment in &group.comments {
-                    print_comment(&mut output, comment)?;
-                }
-            }
-        }
-    }
-
+    print_document(&mut output, &document)?;
     String::from_utf8(output).map_err(|error| error.to_string())
 }
 
+fn print_document(output: &mut impl Write, document: &Document<'_>) -> Result<(), String> {
+    writeln!(output, "entries: {}", document.entries.len()).map_err(|error| error.to_string())?;
+    for (index, entry) in document.entries.iter().enumerate() {
+        match entry {
+            Entry::Clause(clause) => print_clause(output, index, clause)?,
+            Entry::Group(group) => {
+                writeln!(
+                    output,
+                    "\n=== entry {}: group ({} clauses) ===",
+                    index + 1,
+                    group.clauses.len()
+                )
+                .map_err(|error| error.to_string())?;
+                for clause in &group.clauses {
+                    print_clause(output, index, clause)?;
+                }
+            }
+            Entry::Comment(comment) => print_comment(output, index, comment)?,
+        }
+    }
+    Ok(())
+}
+
 fn print_clause(output: &mut impl Write, index: usize, clause: &Clause<'_>) -> Result<(), String> {
+    let span = clause.span();
     writeln!(
         output,
-        "\n--- item {}: {} clause, continuation={} (lines {}-{}) ---\n{}",
+        "\n--- entry {}: {} clause (lines {}-{}) ---\n{}",
         index + 1,
-        clause.kind.label(),
-        clause.continuation,
-        clause.start_line,
-        clause.end_line,
-        clause.text.trim()
+        clause.label(),
+        span.start_line,
+        span.end_line,
+        clause.source().trim()
     )
     .map_err(|error| error.to_string())
 }
 
-fn print_comment(output: &mut impl Write, comment: &Comment<'_>) -> Result<(), String> {
+fn print_comment(
+    output: &mut impl Write,
+    index: usize,
+    comment: &Comment<'_>,
+) -> Result<(), String> {
+    let span = comment.span();
     writeln!(
         output,
-        "\n--- {} comment (lines {}-{}) ---\n{}",
-        comment.kind.label(),
-        comment.line,
-        comment.end_line,
-        comment.text
+        "\n--- entry {}: {} comment (lines {}-{}) ---\n{}",
+        index + 1,
+        comment.label(),
+        span.start_line,
+        span.end_line,
+        comment.source()
     )
     .map_err(|error| error.to_string())
 }

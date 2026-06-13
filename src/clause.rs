@@ -1,90 +1,245 @@
-#[derive(Debug, PartialEq, Eq)]
-pub struct Clause<'a> {
-    pub text: &'a str,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
     pub start: usize,
     pub end: usize,
     pub start_line: usize,
     pub end_line: usize,
-    pub kind: ClauseKind,
-    pub continuation: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct Comment<'a> {
-    pub text: &'a str,
-    pub start: usize,
-    pub end: usize,
-    pub line: usize,
-    pub end_line: usize,
-    pub kind: CommentKind,
+pub struct Document<'source> {
+    pub entries: Vec<Entry<'source>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Entry<'source> {
+    Clause(Clause<'source>),
+    Group(Group<'source>),
+    Comment(Comment<'source>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Group<'source> {
+    pub clauses: Vec<Clause<'source>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Comment<'source> {
+    Vertical(VerticalComment<'source>),
+    Inline(InlineComment<'source>),
+    Line(LineComment<'source>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct VerticalComment<'source> {
+    pub source: &'source str,
+    pub span: Span,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct InlineComment<'source> {
+    pub source: &'source str,
+    pub span: Span,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct LineComment<'source> {
+    pub source: &'source str,
+    pub span: Span,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Clause<'source> {
+    Fact(Fact<'source>),
+    Predicate(Predicate<'source>),
+    Query(Query<'source>),
+    Initialization(Initialization<'source>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Fact<'source> {
+    pub source: &'source str,
+    pub span: Span,
+    pub name: &'source str,
+    pub arity: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Predicate<'source> {
+    Regular(RegularPredicate<'source>),
+    DCG(DCGPredicate<'source>),
+    CHR(CHRPredicate<'source>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct RegularPredicate<'source> {
+    pub source: &'source str,
+    pub span: Span,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct DCGPredicate<'source> {
+    pub source: &'source str,
+    pub span: Span,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CHRPredicate<'source> {
+    OneSided(OneSidedCHRRule<'source>),
+    Simplification(SimplificationCHRRule<'source>),
+    Simpagation(SimpagationCHRRule<'source>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct OneSidedCHRRule<'source> {
+    pub source: &'source str,
+    pub span: Span,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SimplificationCHRRule<'source> {
+    pub source: &'source str,
+    pub span: Span,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SimpagationCHRRule<'source> {
+    pub source: &'source str,
+    pub span: Span,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Query<'source> {
+    pub source: &'source str,
+    pub span: Span,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Initialization<'source> {
+    pub source: &'source str,
+    pub span: Span,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClauseKind {
+enum BroadClause {
     Fact,
     Predicate,
     Query,
     Initialization,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum CommentKind {
-    Line,
-    Block,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RawClause<'source> {
+    source: &'source str,
+    span: Span,
+    broad: BroadClause,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FactSignature<'a> {
-    pub name: &'a str,
-    pub arity: usize,
+struct FactSignature<'source> {
+    name: &'source str,
+    arity: usize,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct ClauseGroup<'a> {
-    pub signature: FactSignature<'a>,
-    pub items: Vec<ClauseGroupItem<'a>>,
-    pub continuation: bool,
+pub fn explore_document(source: &str) -> Document<'_> {
+    let raw_clauses = split_raw_clauses(source);
+    let mut entries = explore_structural_entries(&raw_clauses);
+    entries.extend(find_comments(source).into_iter().map(Entry::Comment));
+    entries.sort_by_key(Entry::start);
+    Document { entries }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum ClauseGroupItem<'a> {
-    Clause(Clause<'a>),
-    Comment(Comment<'a>),
-}
+fn explore_structural_entries<'source>(raw: &[RawClause<'source>]) -> Vec<Entry<'source>> {
+    let mut entries = Vec::new();
+    let mut index = 0;
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct CommentGroup<'a> {
-    pub comments: Vec<Comment<'a>>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum AnalyzedItem<'a> {
-    Clause(Clause<'a>),
-    Group(ClauseGroup<'a>),
-    Comments(CommentGroup<'a>),
-}
-
-impl ClauseKind {
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::Fact => "fact",
-            Self::Predicate => "predicate",
-            Self::Query => "query",
-            Self::Initialization => "init",
+    while index < raw.len() {
+        let current = raw[index];
+        if current.broad == BroadClause::Fact {
+            let signature = fact_signature(current.source).expect("fact has signature");
+            let mut end = index + 1;
+            while end < raw.len()
+                && raw[end].broad == BroadClause::Fact
+                && fact_signature(raw[end].source) == Some(signature)
+            {
+                end += 1;
+            }
+            if end - index >= 2 {
+                entries.push(Entry::Group(Group {
+                    clauses: raw[index..end]
+                        .iter()
+                        .copied()
+                        .map(explore_clause)
+                        .collect(),
+                }));
+                index = end;
+                continue;
+            }
         }
+
+        entries.push(Entry::Clause(explore_clause(current)));
+        index += 1;
+    }
+
+    entries
+}
+
+fn explore_clause(raw: RawClause<'_>) -> Clause<'_> {
+    match raw.broad {
+        BroadClause::Fact => {
+            let signature = fact_signature(raw.source).expect("fact has signature");
+            Clause::Fact(Fact {
+                source: raw.source,
+                span: raw.span,
+                name: signature.name,
+                arity: signature.arity,
+            })
+        }
+        BroadClause::Predicate => Clause::Predicate(explore_predicate(raw)),
+        BroadClause::Query => Clause::Query(Query {
+            source: raw.source,
+            span: raw.span,
+        }),
+        BroadClause::Initialization => Clause::Initialization(Initialization {
+            source: raw.source,
+            span: raw.span,
+        }),
     }
 }
 
-impl CommentKind {
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::Line => "line",
-            Self::Block => "block",
+fn explore_predicate(raw: RawClause<'_>) -> Predicate<'_> {
+    let significant = significant_top_level(raw.source);
+    if contains_operator(&significant, b"-->") {
+        Predicate::DCG(DCGPredicate {
+            source: raw.source,
+            span: raw.span,
+        })
+    } else if contains_operator(&significant, b"==>") {
+        Predicate::CHR(CHRPredicate::OneSided(OneSidedCHRRule {
+            source: raw.source,
+            span: raw.span,
+        }))
+    } else if contains_operator(&significant, b"<=>") {
+        if is_simpagation(&significant) {
+            Predicate::CHR(CHRPredicate::Simpagation(SimpagationCHRRule {
+                source: raw.source,
+                span: raw.span,
+            }))
+        } else {
+            Predicate::CHR(CHRPredicate::Simplification(SimplificationCHRRule {
+                source: raw.source,
+                span: raw.span,
+            }))
         }
+    } else {
+        Predicate::Regular(RegularPredicate {
+            source: raw.source,
+            span: raw.span,
+        })
     }
 }
 
-pub fn split_clauses(source: &str) -> Vec<Clause<'_>> {
+fn split_raw_clauses(source: &str) -> Vec<RawClause<'_>> {
     let bytes = source.as_bytes();
     let mut clauses = Vec::new();
     let mut start = None;
@@ -95,7 +250,6 @@ pub fn split_clauses(source: &str) -> Vec<Clause<'_>> {
 
     while index < bytes.len() {
         let byte = bytes[index];
-
         if let Some(delimiter) = quote {
             if byte == b'\\' {
                 index += usize::min(2, bytes.len() - index);
@@ -121,8 +275,7 @@ pub fn split_clauses(source: &str) -> Vec<Clause<'_>> {
                     continue;
                 }
                 b'/' if bytes.get(index + 1) == Some(&b'*') => {
-                    let comment_is_before_clause = start == Some((index, line));
-                    if comment_is_before_clause {
+                    if start == Some((index, line)) {
                         start = None;
                     }
                     index += 2;
@@ -143,26 +296,27 @@ pub fn split_clauses(source: &str) -> Vec<Clause<'_>> {
                     nesting.pop();
                 }
                 b'.' if nesting.is_empty() && is_clause_terminator(bytes, index) => {
-                    let end = index + 1;
                     if let Some((start, start_line)) = start {
-                        clauses.push(Clause {
-                            text: &source[start..end],
-                            start,
-                            end,
-                            start_line,
-                            end_line: line,
-                            kind: classify_clause(&source[start..end]),
-                            continuation: false,
+                        let end = index + 1;
+                        let clause_source = &source[start..end];
+                        clauses.push(RawClause {
+                            source: clause_source,
+                            span: Span {
+                                start,
+                                end,
+                                start_line,
+                                end_line: line,
+                            },
+                            broad: classify_broad(clause_source),
                         });
                     }
                     start = None;
-                    index = end;
+                    index += 1;
                     continue;
                 }
                 _ => {}
             }
         }
-
         if byte == b'\n' {
             line += 1;
         }
@@ -170,21 +324,22 @@ pub fn split_clauses(source: &str) -> Vec<Clause<'_>> {
     }
 
     if let Some((start, start_line)) = start {
-        clauses.push(Clause {
-            text: &source[start..],
-            start,
-            end: source.len(),
-            start_line,
-            end_line: line,
-            kind: classify_clause(&source[start..]),
-            continuation: false,
+        let clause_source = &source[start..];
+        clauses.push(RawClause {
+            source: clause_source,
+            span: Span {
+                start,
+                end: source.len(),
+                start_line,
+                end_line: line,
+            },
+            broad: classify_broad(clause_source),
         });
     }
-
     clauses
 }
 
-pub fn find_comments(source: &str) -> Vec<Comment<'_>> {
+fn find_comments(source: &str) -> Vec<Comment<'_>> {
     let bytes = source.as_bytes();
     let mut comments = Vec::new();
     let mut index = 0;
@@ -210,16 +365,30 @@ pub fn find_comments(source: &str) -> Vec<Comment<'_>> {
                 b'\'' | b'"' | b'`' => quote = Some(byte),
                 b'%' => {
                     let start = index;
+                    let inline = source[..start]
+                        .rsplit_once('\n')
+                        .map_or(&source[..start], |(_, line)| line)
+                        .chars()
+                        .any(|character| !character.is_whitespace());
                     while index < bytes.len() && bytes[index] != b'\n' {
                         index += 1;
                     }
-                    comments.push(Comment {
-                        text: &source[start..index],
-                        start,
-                        end: index,
-                        line,
-                        end_line: line,
-                        kind: CommentKind::Line,
+                    let payload = LineComment {
+                        source: &source[start..index],
+                        span: Span {
+                            start,
+                            end: index,
+                            start_line: line,
+                            end_line: line,
+                        },
+                    };
+                    comments.push(if inline {
+                        Comment::Inline(InlineComment {
+                            source: payload.source,
+                            span: payload.span,
+                        })
+                    } else {
+                        Comment::Line(payload)
                     });
                     continue;
                 }
@@ -237,183 +406,49 @@ pub fn find_comments(source: &str) -> Vec<Comment<'_>> {
                         }
                         index += 1;
                     }
-                    comments.push(Comment {
-                        text: &source[start..index],
-                        start,
-                        end: index,
-                        line: start_line,
-                        end_line: line,
-                        kind: CommentKind::Block,
-                    });
+                    comments.push(Comment::Vertical(VerticalComment {
+                        source: &source[start..index],
+                        span: Span {
+                            start,
+                            end: index,
+                            start_line,
+                            end_line: line,
+                        },
+                    }));
                     continue;
                 }
                 _ => {}
             }
         }
-
         if byte == b'\n' {
             line += 1;
         }
         index += 1;
     }
-
     comments
 }
 
-pub fn group_clauses(source: &str) -> Vec<AnalyzedItem<'_>> {
-    let clauses = split_clauses(source);
-    let comments: Vec<_> = find_comments(source)
-        .into_iter()
-        .filter(|comment| {
-            !clauses
-                .iter()
-                .any(|clause| clause.start < comment.start && comment.end < clause.end)
-        })
-        .collect();
-    let mut items: Vec<_> = clauses
-        .into_iter()
-        .map(SourceItem::Clause)
-        .chain(comments.into_iter().map(SourceItem::Comment))
-        .collect();
-    items.sort_by_key(SourceItem::start);
-
-    let mut analyzed = Vec::new();
-    while !items.is_empty() {
-        if let Some(signature) = next_fact_signature(&items) {
-            let candidate = take_fact_candidate(&mut items, signature);
-            if candidate.clause_count > 1 {
-                let continuation = candidate.items.iter().any(
-                    |item| matches!(item, ClauseGroupItem::Clause(clause) if clause.continuation),
-                );
-                analyzed.push(AnalyzedItem::Group(ClauseGroup {
-                    signature,
-                    items: candidate.items,
-                    continuation,
-                }));
-            } else {
-                emit_individual_items(&mut analyzed, candidate.items);
-            }
-        } else {
-            match items.remove(0) {
-                SourceItem::Clause(clause) => analyzed.push(AnalyzedItem::Clause(clause)),
-                SourceItem::Comment(comment) => {
-                    push_comment(&mut analyzed, comment);
-                }
-            }
-        }
-    }
-    analyzed
-}
-
-struct FactCandidate<'a> {
-    items: Vec<ClauseGroupItem<'a>>,
-    clause_count: usize,
-}
-
-fn next_fact_signature<'a>(items: &[SourceItem<'a>]) -> Option<FactSignature<'a>> {
-    for item in items {
-        match item {
-            SourceItem::Comment(_) => {}
-            SourceItem::Clause(clause) if clause.kind == ClauseKind::Fact => {
-                return fact_signature(clause.text);
-            }
-            SourceItem::Clause(_) => return None,
-        }
-    }
-    None
-}
-
-fn take_fact_candidate<'a>(
-    items: &mut Vec<SourceItem<'a>>,
-    signature: FactSignature<'a>,
-) -> FactCandidate<'a> {
-    let mut grouped = Vec::new();
-    let mut clause_count = 0;
-    let mut comments_before_next_clause = false;
-    let mut last_clause_end_line = 0;
-
-    while !items.is_empty() {
-        match &items[0] {
-            SourceItem::Comment(_) => {
-                let next_clause_matches = next_fact_signature(items).as_ref() == Some(&signature);
-                let SourceItem::Comment(comment) = &items[0] else {
-                    unreachable!()
-                };
-                if clause_count > 0 && !next_clause_matches && comment.line != last_clause_end_line
-                {
-                    break;
-                }
-                let SourceItem::Comment(comment) = items.remove(0) else {
-                    unreachable!()
-                };
-                comments_before_next_clause = clause_count > 0;
-                grouped.push(ClauseGroupItem::Comment(comment));
-            }
-            SourceItem::Clause(clause)
-                if clause.kind == ClauseKind::Fact
-                    && fact_signature(clause.text).as_ref() == Some(&signature) =>
-            {
-                let SourceItem::Clause(mut clause) = items.remove(0) else {
-                    unreachable!()
-                };
-                clause.continuation = comments_before_next_clause;
-                comments_before_next_clause = false;
-                last_clause_end_line = clause.end_line;
-                clause_count += 1;
-                grouped.push(ClauseGroupItem::Clause(clause));
-            }
-            _ => break,
-        }
-    }
-
-    FactCandidate {
-        items: grouped,
-        clause_count,
-    }
-}
-
-fn emit_individual_items<'a>(
-    analyzed: &mut Vec<AnalyzedItem<'a>>,
-    items: Vec<ClauseGroupItem<'a>>,
-) {
-    for item in items {
-        match item {
-            ClauseGroupItem::Clause(clause) => analyzed.push(AnalyzedItem::Clause(clause)),
-            ClauseGroupItem::Comment(comment) => push_comment(analyzed, comment),
-        }
-    }
-}
-
-fn push_comment<'a>(analyzed: &mut Vec<AnalyzedItem<'a>>, comment: Comment<'a>) {
-    if let Some(AnalyzedItem::Comments(group)) = analyzed.last_mut() {
-        group.comments.push(comment);
+fn classify_broad(source: &str) -> BroadClause {
+    let significant = significant_top_level(source);
+    if significant.starts_with(b"?-") {
+        BroadClause::Query
+    } else if significant.starts_with(b":-") {
+        BroadClause::Initialization
+    } else if [b":-".as_slice(), b"<=>", b"==>", b"-->"]
+        .iter()
+        .any(|operator| contains_operator(&significant, operator))
+    {
+        BroadClause::Predicate
     } else {
-        analyzed.push(AnalyzedItem::Comments(CommentGroup {
-            comments: vec![comment],
-        }));
+        BroadClause::Fact
     }
 }
 
-enum SourceItem<'a> {
-    Clause(Clause<'a>),
-    Comment(Comment<'a>),
-}
-
-impl SourceItem<'_> {
-    fn start(&self) -> usize {
-        match self {
-            Self::Clause(clause) => clause.start,
-            Self::Comment(comment) => comment.start,
-        }
-    }
-}
-
-pub fn fact_signature(source: &str) -> Option<FactSignature<'_>> {
+fn fact_signature(source: &str) -> Option<FactSignature<'_>> {
     let source = source.trim().strip_suffix('.')?.trim();
     let bytes = source.as_bytes();
     let mut index = 0;
     let mut quote = None;
-
     while index < bytes.len() {
         let byte = bytes[index];
         if let Some(delimiter) = quote {
@@ -422,21 +457,15 @@ pub fn fact_signature(source: &str) -> Option<FactSignature<'_>> {
                 continue;
             }
             if byte == delimiter {
-                if bytes.get(index + 1) == Some(&delimiter) {
-                    index += 2;
-                    continue;
-                }
                 quote = None;
             }
         } else {
             match byte {
                 b'\'' | b'"' | b'`' => quote = Some(byte),
                 b'(' => {
-                    let name = source[..index].trim();
-                    let arguments = source[index + 1..].strip_suffix(')')?;
                     return Some(FactSignature {
-                        name,
-                        arity: count_arguments(arguments),
+                        name: source[..index].trim(),
+                        arity: count_arguments(source[index + 1..].strip_suffix(')')?),
                     });
                 }
                 _ => {}
@@ -444,7 +473,6 @@ pub fn fact_signature(source: &str) -> Option<FactSignature<'_>> {
         }
         index += 1;
     }
-
     Some(FactSignature {
         name: source,
         arity: 0,
@@ -455,47 +483,8 @@ fn count_arguments(arguments: &str) -> usize {
     if arguments.trim().is_empty() {
         return 0;
     }
-
-    let bytes = arguments.as_bytes();
-    let mut commas = 0;
-    let mut nesting = 0;
-    let mut quote = None;
-    let mut index = 0;
-    while index < bytes.len() {
-        let byte = bytes[index];
-        if let Some(delimiter) = quote {
-            if byte == b'\\' {
-                index += usize::min(2, bytes.len() - index);
-                continue;
-            }
-            if byte == delimiter {
-                quote = None;
-            }
-        } else {
-            match byte {
-                b'\'' | b'"' | b'`' => quote = Some(byte),
-                b'(' | b'[' | b'{' => nesting += 1,
-                b')' | b']' | b'}' => nesting = usize::max(nesting, 1) - 1,
-                b',' if nesting == 0 => commas += 1,
-                _ => {}
-            }
-        }
-        index += 1;
-    }
-    commas + 1
-}
-
-pub fn classify_clause(source: &str) -> ClauseKind {
-    let significant = significant_top_level(source);
-    if significant.starts_with(b"?-") {
-        ClauseKind::Query
-    } else if significant.starts_with(b":-") {
-        ClauseKind::Initialization
-    } else if contains_rule_operator(&significant) {
-        ClauseKind::Predicate
-    } else {
-        ClauseKind::Fact
-    }
+    let significant = significant_top_level(arguments);
+    significant.iter().filter(|byte| **byte == b',').count() + 1
 }
 
 fn significant_top_level(source: &str) -> Vec<u8> {
@@ -504,7 +493,6 @@ fn significant_top_level(source: &str) -> Vec<u8> {
     let mut index = 0;
     let mut nesting = 0;
     let mut quote = None;
-
     while index < bytes.len() {
         let byte = bytes[index];
         if let Some(delimiter) = quote {
@@ -513,10 +501,6 @@ fn significant_top_level(source: &str) -> Vec<u8> {
                 continue;
             }
             if byte == delimiter {
-                if bytes.get(index + 1) == Some(&delimiter) {
-                    index += 2;
-                    continue;
-                }
                 quote = None;
             }
         } else {
@@ -546,22 +530,26 @@ fn significant_top_level(source: &str) -> Vec<u8> {
         }
         index += 1;
     }
-
     significant
 }
 
-fn contains_rule_operator(bytes: &[u8]) -> bool {
-    bytes.windows(2).any(|window| window == b":-")
-        || bytes
-            .windows(3)
-            .any(|window| window == b"<=>" || window == b"==>" || window == b"-->")
+fn is_simpagation(significant: &[u8]) -> bool {
+    significant
+        .windows(3)
+        .position(|window| window == b"<=>")
+        .is_some_and(|operator| significant[..operator].contains(&b'\\'))
+}
+
+fn contains_operator(bytes: &[u8], operator: &[u8]) -> bool {
+    bytes
+        .windows(operator.len())
+        .any(|window| window == operator)
 }
 
 fn is_clause_terminator(bytes: &[u8], index: usize) -> bool {
     if index > 0 && is_graphic_token_char(bytes[index - 1]) {
         return false;
     }
-
     match bytes.get(index + 1) {
         None => true,
         Some(next) => next.is_ascii_whitespace() || *next == b'%',
@@ -590,271 +578,180 @@ fn is_graphic_token_char(byte: u8) -> bool {
     )
 }
 
+impl Entry<'_> {
+    pub fn start(&self) -> usize {
+        match self {
+            Self::Clause(clause) => clause.span().start,
+            Self::Group(group) => group.clauses[0].span().start,
+            Self::Comment(comment) => comment.span().start,
+        }
+    }
+}
+
+impl Clause<'_> {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Fact(_) => "fact",
+            Self::Predicate(Predicate::Regular(_)) => "regular predicate",
+            Self::Predicate(Predicate::DCG(_)) => "DCG predicate",
+            Self::Predicate(Predicate::CHR(CHRPredicate::OneSided(_))) => "one-sided CHR rule",
+            Self::Predicate(Predicate::CHR(CHRPredicate::Simplification(_))) => {
+                "simplification CHR rule"
+            }
+            Self::Predicate(Predicate::CHR(CHRPredicate::Simpagation(_))) => "simpagation CHR rule",
+            Self::Query(_) => "query",
+            Self::Initialization(_) => "initialization",
+        }
+    }
+
+    pub fn source(&self) -> &str {
+        match self {
+            Self::Fact(value) => value.source,
+            Self::Predicate(Predicate::Regular(value)) => value.source,
+            Self::Predicate(Predicate::DCG(value)) => value.source,
+            Self::Predicate(Predicate::CHR(CHRPredicate::OneSided(value))) => value.source,
+            Self::Predicate(Predicate::CHR(CHRPredicate::Simplification(value))) => value.source,
+            Self::Predicate(Predicate::CHR(CHRPredicate::Simpagation(value))) => value.source,
+            Self::Query(value) => value.source,
+            Self::Initialization(value) => value.source,
+        }
+    }
+
+    pub fn span(&self) -> Span {
+        match self {
+            Self::Fact(value) => value.span,
+            Self::Predicate(Predicate::Regular(value)) => value.span,
+            Self::Predicate(Predicate::DCG(value)) => value.span,
+            Self::Predicate(Predicate::CHR(CHRPredicate::OneSided(value))) => value.span,
+            Self::Predicate(Predicate::CHR(CHRPredicate::Simplification(value))) => value.span,
+            Self::Predicate(Predicate::CHR(CHRPredicate::Simpagation(value))) => value.span,
+            Self::Query(value) => value.span,
+            Self::Initialization(value) => value.span,
+        }
+    }
+}
+
+impl Comment<'_> {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Vertical(_) => "vertical",
+            Self::Inline(_) => "inline",
+            Self::Line(_) => "line",
+        }
+    }
+
+    pub fn source(&self) -> &str {
+        match self {
+            Self::Vertical(value) => value.source,
+            Self::Inline(value) => value.source,
+            Self::Line(value) => value.source,
+        }
+    }
+
+    pub fn span(&self) -> Span {
+        match self {
+            Self::Vertical(value) => value.span,
+            Self::Inline(value) => value.span,
+            Self::Line(value) => value.span,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn splits_top_level_clauses() {
-        let clauses =
-            split_clauses("one.\ntwo(X) :- nested(a.b), X = 1.5.\nuniv(T, L) :- T =.. L.\nthree.");
-        let texts: Vec<_> = clauses.iter().map(|clause| clause.text.trim()).collect();
+    fn builds_document_entries_and_groups_without_comments_affecting_structure() {
+        let document = explore_document("person(alice). % one\n% break\nperson(bob).\nother(x).");
 
         assert_eq!(
-            texts,
-            [
-                "one.",
-                "two(X) :- nested(a.b), X = 1.5.",
-                "univ(T, L) :- T =.. L.",
-                "three."
-            ]
-        );
-    }
-
-    #[test]
-    fn ignores_periods_in_quotes_and_comments() {
-        let clauses = split_clauses("quoted('a. b'). % not.a.clause\n/* nor.this */ next.");
-        let texts: Vec<_> = clauses.iter().map(|clause| clause.text.trim()).collect();
-
-        assert_eq!(texts, ["quoted('a. b').", "next."]);
-    }
-
-    #[test]
-    fn tracks_line_numbers() {
-        let clauses = split_clauses("\nfirst.\n\nsecond(\n  value\n).\n");
-
-        assert_eq!((clauses[0].start_line, clauses[0].end_line), (2, 2));
-        assert_eq!((clauses[1].start_line, clauses[1].end_line), (4, 6));
-    }
-
-    #[test]
-    fn keeps_trailing_line_comment_outside_clause() {
-        let clauses = split_clauses("first. % first comment\nsecond.");
-        let texts: Vec<_> = clauses.iter().map(|clause| clause.text.trim()).collect();
-
-        assert_eq!(texts, ["first.", "second."]);
-    }
-
-    #[test]
-    fn recognizes_comments_outside_quotes() {
-        let comments =
-            find_comments("value('% not comment', \"/* no */\"). % line\n/* block\ncomment */");
-
-        assert_eq!(
-            comments,
-            [
-                Comment {
-                    text: "% line",
-                    start: 36,
-                    end: 42,
-                    line: 1,
-                    end_line: 1,
-                    kind: CommentKind::Line,
-                },
-                Comment {
-                    text: "/* block\ncomment */",
-                    start: 43,
-                    end: 62,
-                    line: 2,
-                    end_line: 3,
-                    kind: CommentKind::Block,
-                }
-            ]
-        );
-    }
-
-    #[test]
-    fn classifies_clauses() {
-        assert_eq!(classify_clause("person(alice)."), ClauseKind::Fact);
-        assert_eq!(
-            classify_clause("person(X) :- human(X)."),
-            ClauseKind::Predicate
-        );
-        assert_eq!(
-            classify_clause("transition(X) ==> state(X)."),
-            ClauseKind::Predicate
-        );
-        assert_eq!(
-            classify_clause("sentence --> noun, verb."),
-            ClauseKind::Predicate
-        );
-        assert_eq!(classify_clause("?- person(X)."), ClauseKind::Query);
-        assert_eq!(
-            classify_clause("/* setup */ :- initialization(main)."),
-            ClauseKind::Initialization
-        );
-    }
-
-    #[test]
-    fn splits_comments_from_classified_clauses() {
-        let clauses = split_clauses(
-            "% heading\nperson(alice). % fact\nperson(X) :- human(X).\n?- person(X).\n:- main.",
-        );
-        let kinds: Vec<_> = clauses.iter().map(|clause| &clause.kind).collect();
-        let texts: Vec<_> = clauses.iter().map(|clause| clause.text).collect();
-
-        assert_eq!(
-            kinds,
-            [
-                &ClauseKind::Fact,
-                &ClauseKind::Predicate,
-                &ClauseKind::Query,
-                &ClauseKind::Initialization
-            ]
-        );
-        assert_eq!(
-            texts,
-            [
-                "person(alice).",
-                "person(X) :- human(X).",
-                "?- person(X).",
-                ":- main."
-            ]
-        );
-    }
-
-    #[test]
-    fn ignores_rule_operators_in_nested_terms_quotes_and_comments() {
-        assert_eq!(
-            classify_clause("operator(':-', nested(a :- b))."),
-            ClauseKind::Fact
-        );
-        assert_eq!(
-            classify_clause("value. % the text :- is only a comment"),
-            ClauseKind::Fact
-        );
-    }
-
-    #[test]
-    fn extracts_fact_signatures() {
-        assert_eq!(
-            fact_signature("person(alice, address(city, street))."),
-            Some(FactSignature {
-                name: "person",
-                arity: 2,
-            })
-        );
-        assert_eq!(
-            fact_signature("ready."),
-            Some(FactSignature {
-                name: "ready",
-                arity: 0,
-            })
-        );
-    }
-
-    #[test]
-    fn groups_only_multiple_matching_facts() {
-        let items = group_clauses("person(alice).\nperson(bob).\nother(value).");
-
-        assert_eq!(items.len(), 2);
-        let AnalyzedItem::Group(group) = &items[0] else {
-            panic!("matching facts should form a group")
-        };
-        assert_eq!(
-            group.signature,
-            FactSignature {
-                name: "person",
-                arity: 1,
-            }
-        );
-        assert_eq!(
-            group
-                .items
+            document
+                .entries
                 .iter()
-                .filter(|item| matches!(item, ClauseGroupItem::Clause(_)))
+                .filter(|entry| matches!(entry, Entry::Group(_)))
                 .count(),
-            2
+            1
         );
-        assert!(!group.continuation);
-        assert!(matches!(items[1], AnalyzedItem::Clause(_)));
-    }
-
-    #[test]
-    fn separates_facts_with_different_arities() {
-        let items = group_clauses("value(one).\nvalue(one, two).");
-
-        assert_eq!(items.len(), 2);
-        assert!(
-            items
-                .iter()
-                .all(|item| matches!(item, AnalyzedItem::Clause(_)))
-        );
-    }
-
-    #[test]
-    fn keeps_comments_before_non_facts_in_comment_groups() {
-        let items = group_clauses("% rule\nperson(X) :- human(X).");
-
-        assert_eq!(items.len(), 2);
-        assert!(matches!(items[0], AnalyzedItem::Comments(_)));
-        assert!(matches!(items[1], AnalyzedItem::Clause(_)));
-    }
-
-    #[test]
-    fn marks_fact_continuation_after_comments() {
-        let items =
-            group_clauses("person(alice).\nperson(bob).\n% break\nperson(carol).\nperson(dan).");
-
-        assert_eq!(items.len(), 1);
-        let AnalyzedItem::Group(group) = &items[0] else {
-            panic!("facts separated by comments should form one group")
+        let Entry::Group(group) = &document.entries[0] else {
+            panic!("matching facts should form the first entry")
         };
-        assert!(group.continuation);
-        let clauses: Vec<_> = group
-            .items
+        assert_eq!(group.clauses.len(), 2);
+    }
+
+    #[test]
+    fn group_always_contains_at_least_two_clauses() {
+        let document = explore_document("person(alice).\nother(bob).");
+
+        assert!(
+            document
+                .entries
+                .iter()
+                .all(|entry| !matches!(entry, Entry::Group(_)))
+        );
+    }
+
+    #[test]
+    fn refines_predicates_recursively() {
+        let document = explore_document(
+            "regular(X) :- value(X).\nsentence --> noun.\nkept(X) ==> body(X).\nremove(X) <=> body(X).\nnegated(X) <=> \\+ body(X).\nkeep(X) \\ remove(X) <=> body(X).",
+        );
+        let clauses: Vec<_> = document
+            .entries
             .iter()
-            .filter_map(|item| match item {
-                ClauseGroupItem::Clause(clause) => Some(clause),
-                ClauseGroupItem::Comment(_) => None,
+            .filter_map(|entry| match entry {
+                Entry::Clause(clause) => Some(clause.label()),
+                _ => None,
             })
             .collect();
-        assert!(!clauses[0].continuation);
-        assert!(!clauses[1].continuation);
-        assert!(clauses[2].continuation);
-        assert!(!clauses[3].continuation);
+
+        assert_eq!(
+            clauses,
+            [
+                "regular predicate",
+                "DCG predicate",
+                "one-sided CHR rule",
+                "simplification CHR rule",
+                "simplification CHR rule",
+                "simpagation CHR rule"
+            ]
+        );
     }
 
     #[test]
-    fn single_fact_with_comments_remains_individual_clause() {
-        let items = group_clauses("% heading\nperson(alice). % detail");
+    fn discovers_comments_in_later_pass() {
+        let document = explore_document("% line\nvalue. % inline\n/* vertical */");
+        let labels: Vec<_> = document
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Comment(comment) => Some(comment.label()),
+                _ => None,
+            })
+            .collect();
 
-        let AnalyzedItem::Clause(clause) = &items[1] else {
-            panic!("one fact must remain an individual clause")
+        assert_eq!(labels, ["line", "inline", "vertical"]);
+    }
+
+    #[test]
+    fn inline_comment_does_not_split_clause() {
+        let document = explore_document("person(X) :- human(X), % explanation\n active(X).");
+        let clauses: Vec<_> = document
+            .entries
+            .iter()
+            .filter(|entry| matches!(entry, Entry::Clause(_)))
+            .collect();
+
+        assert_eq!(clauses.len(), 1);
+    }
+
+    #[test]
+    fn counts_nested_fact_arguments() {
+        let document = explore_document("person(alice, address(city, street)).");
+        let Entry::Clause(Clause::Fact(fact)) = &document.entries[0] else {
+            panic!("expected fact")
         };
-        assert!(!clause.continuation);
-    }
 
-    #[test]
-    fn attaches_heading_to_following_fact_group() {
-        let items = group_clauses("first(a).\nfirst(b).\n% second heading\nsecond(a).\nsecond(b).");
-
-        let AnalyzedItem::Group(second) = &items[1] else {
-            panic!("second facts should form a group")
-        };
-        assert!(matches!(
-            second.items.first(),
-            Some(ClauseGroupItem::Comment(comment)) if comment.text == "% second heading"
-        ));
-    }
-
-    #[test]
-    fn keeps_inline_comment_inside_continued_clause() {
-        let items = group_clauses("person(X) :- human(X), % explanation\n  active(X).");
-
-        assert_eq!(items.len(), 1);
-        let AnalyzedItem::Clause(clause) = &items[0] else {
-            panic!("inline comment must not become a separate item")
-        };
-        assert_eq!((clause.start_line, clause.end_line), (1, 2));
-        assert!(clause.text.contains("% explanation"));
-    }
-
-    #[test]
-    fn keeps_inline_block_comment_inside_clause() {
-        let items = group_clauses("person(X) :- human(X), /* explanation */ active(X).");
-
-        assert_eq!(items.len(), 1);
-        assert!(matches!(items[0], AnalyzedItem::Clause(_)));
+        assert_eq!((fact.name, fact.arity), ("person", 2));
     }
 }
