@@ -109,53 +109,89 @@ fn render_debug(source: &str, options: ExploreOptions) -> Result<String, String>
 }
 
 fn print_document(output: &mut impl Write, document: &Document<'_>) -> Result<(), String> {
-    writeln!(output, "entries: {}", document.entries.len()).map_err(|error| error.to_string())?;
-    for (index, entry) in document.entries.iter().enumerate() {
-        match entry {
-            Entry::Clause(clause) => print_clause(output, index, clause)?,
-            Entry::Group(group) => match group {
-                Group::Continuous(group) => {
-                    writeln!(
-                        output,
-                        "\n=== entry {}: continuous group ({} clauses) ===",
-                        index + 1,
-                        group.clauses.len()
-                    )
+    let clauses: Vec<_> = document
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Clause(clause) => Some(clause),
+            _ => None,
+        })
+        .collect();
+    let groups: Vec<_> = document
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Group(group) => Some(group),
+            _ => None,
+        })
+        .collect();
+    let comments: Vec<_> = document
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Comment(comment) => Some(comment),
+            _ => None,
+        })
+        .collect();
+
+    writeln!(output, "clauses: {}", clauses.len()).map_err(|error| error.to_string())?;
+    for (index, clause) in clauses.into_iter().enumerate() {
+        print_clause(output, index, clause)?;
+    }
+
+    writeln!(output, "\ngroups: {}", groups.len()).map_err(|error| error.to_string())?;
+    for (index, group) in groups.into_iter().enumerate() {
+        print_group(output, index, group)?;
+    }
+
+    writeln!(output, "\ncomments: {}", comments.len()).map_err(|error| error.to_string())?;
+    for (index, comment) in comments.into_iter().enumerate() {
+        print_comment(output, index, comment)?;
+    }
+    Ok(())
+}
+
+fn print_group(output: &mut impl Write, index: usize, group: &Group<'_>) -> Result<(), String> {
+    match group {
+        Group::Continuous(group) => {
+            writeln!(
+                output,
+                "\n=== group {}: continuous group ({} clauses) ===",
+                index + 1,
+                group.clauses.len()
+            )
+            .map_err(|error| error.to_string())?;
+            for clause in &group.clauses {
+                writeln!(output, "  references {}", clause_reference(clause))
                     .map_err(|error| error.to_string())?;
-                    for clause in &group.clauses {
-                        writeln!(output, "  references {}", clause_reference(clause))
-                            .map_err(|error| error.to_string())?;
-                        print_referenced_source(output, clause.source())?;
-                    }
-                }
-                Group::Split(group) => {
-                    writeln!(
-                        output,
-                        "\n=== entry {}: split group ({} continuous groups) ===",
-                        index + 1,
-                        group.groups.len()
-                    )
-                    .map_err(|error| error.to_string())?;
-                    for continuous in &group.groups {
-                        let first = continuous.clauses.first().expect("continuous group member");
-                        let last = continuous.clauses.last().expect("continuous group member");
-                        writeln!(
-                            output,
-                            "  references continuous-group@{}..{} ({} clauses)",
-                            first.span().start,
-                            last.span().end,
-                            continuous.clauses.len()
-                        )
+                print_referenced_source(output, clause.source())?;
+            }
+        }
+        Group::Split(group) => {
+            writeln!(
+                output,
+                "\n=== group {}: split group ({} continuous groups) ===",
+                index + 1,
+                group.groups.len()
+            )
+            .map_err(|error| error.to_string())?;
+            for continuous in &group.groups {
+                let first = continuous.clauses.first().expect("continuous group member");
+                let last = continuous.clauses.last().expect("continuous group member");
+                writeln!(
+                    output,
+                    "  references continuous-group@{}..{} ({} clauses)",
+                    first.span().start,
+                    last.span().end,
+                    continuous.clauses.len()
+                )
+                .map_err(|error| error.to_string())?;
+                for clause in &continuous.clauses {
+                    writeln!(output, "    references {}", clause_reference(clause))
                         .map_err(|error| error.to_string())?;
-                        for clause in &continuous.clauses {
-                            writeln!(output, "    references {}", clause_reference(clause))
-                                .map_err(|error| error.to_string())?;
-                            print_referenced_source(output, clause.source())?;
-                        }
-                    }
+                    print_referenced_source(output, clause.source())?;
                 }
-            },
-            Entry::Comment(comment) => print_comment(output, index, comment)?,
+            }
         }
     }
     Ok(())
@@ -165,7 +201,7 @@ fn print_clause(output: &mut impl Write, index: usize, clause: &Clause<'_>) -> R
     let span = clause.span();
     writeln!(
         output,
-        "\n--- entry {}: {} clause (lines {}-{}) ---\n{}",
+        "\n--- clause {}: {} (lines {}-{}) ---\n{}",
         index + 1,
         clause.label(),
         span.start_line,
@@ -199,7 +235,7 @@ fn print_comment(
     let span = comment.span();
     writeln!(
         output,
-        "\n--- entry {}: {} comment (lines {}-{}) ---{}",
+        "\n--- comment {}: {} comment (lines {}-{}) ---{}",
         index + 1,
         comment.label(),
         span.start_line,
@@ -293,5 +329,8 @@ mod tests {
         assert!(debug.contains("block comment"));
         assert!(debug.contains("references line-comment@"));
         assert!(debug.contains("| % one"));
+        assert!(debug.starts_with("clauses: 2\n"));
+        assert!(!debug.contains("entry "));
+        assert!(debug.contains("\ncomments: 3\n"));
     }
 }
