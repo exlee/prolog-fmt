@@ -6,9 +6,9 @@ b}), second,
 third]).
 % >>>
 value([
-        outer({
-                a,
-                b
-        }), second,
-        third
+    outer({
+        a,
+        b
+    }), second,
+    third
 ]).
