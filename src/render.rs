@@ -15,6 +15,7 @@ struct RenderedLine {
     source_line: usize,
     text: String,
     align_assignments: bool,
+    preserve_spacing: bool,
 }
 
 #[derive(Debug)]
@@ -117,6 +118,13 @@ impl RenderBuffer {
     }
 
     pub fn push_void(&mut self, source_line: usize) {
+        if self
+            .lines
+            .iter()
+            .any(|line| line.source_line == source_line && line.preserve_spacing)
+        {
+            return;
+        }
         self.insert_non_code_line(source_line, String::new());
     }
 
@@ -179,12 +187,76 @@ impl RenderBuffer {
         let mut block_comment = false;
         let mut formatted_offset = 0;
         for (offset, raw_line) in formatted.lines().enumerate() {
+            if quote.is_some() {
+                let source_line = if expanded_brackets {
+                    source_line
+                } else {
+                    source_line + offset
+                };
+                let index = self
+                    .lines
+                    .partition_point(|line| line.source_line <= source_line);
+                self.lines.insert(
+                    index,
+                    RenderedLine {
+                        source_line,
+                        text: raw_line.to_owned(),
+                        align_assignments: false,
+                        preserve_spacing: true,
+                    },
+                );
+                scan_delimiters(
+                    &formatted,
+                    formatted_offset,
+                    raw_line,
+                    &mut delimiters,
+                    &mut quote,
+                    &mut block_comment,
+                );
+                formatted_offset += raw_line.len() + 1;
+                continue;
+            }
+            let mut following_delimiters = delimiters.clone();
+            let mut following_quote = quote;
+            let mut following_block_comment = block_comment;
+            let leading_whitespace = raw_line.len() - raw_line.trim_start().len();
+            scan_delimiters(
+                &formatted,
+                formatted_offset + leading_whitespace,
+                raw_line.trim_start(),
+                &mut following_delimiters,
+                &mut following_quote,
+                &mut following_block_comment,
+            );
+            if following_quote.is_some() {
+                let source_line = if expanded_brackets {
+                    source_line
+                } else {
+                    source_line + offset
+                };
+                let index = self
+                    .lines
+                    .partition_point(|line| line.source_line <= source_line);
+                self.lines.insert(
+                    index,
+                    RenderedLine {
+                        source_line,
+                        text: format!("{}{}", INDENT.repeat(base_depth), raw_line.trim_start()),
+                        align_assignments: false,
+                        preserve_spacing: true,
+                    },
+                );
+                delimiters = following_delimiters;
+                quote = following_quote;
+                block_comment = following_block_comment;
+                formatted_offset += raw_line.len() + 1;
+                continue;
+            }
             let alignment = if preserve_alignment {
                 raw_line.len() - raw_line.trim_start().len()
             } else {
                 0
             };
-            let leading_whitespace = raw_line.len() - raw_line.trim_start().len();
             let line = raw_line.trim();
             if line.is_empty() {
                 formatted_offset += raw_line.len() + 1;
@@ -326,6 +398,7 @@ impl RenderBuffer {
                 source_line,
                 text,
                 align_assignments,
+                preserve_spacing: false,
             },
         );
     }
@@ -403,6 +476,7 @@ impl RenderBuffer {
                         source_line: member.source_line,
                         text: format!("{}{}", " ".repeat(comment_column), member.text),
                         align_assignments: false,
+                        preserve_spacing: false,
                     },
                 );
             }
@@ -412,6 +486,10 @@ impl RenderBuffer {
     fn apply_spacing(&mut self) {
         let mut blank_run = 0;
         self.lines.retain(|line| {
+            if line.preserve_spacing {
+                blank_run = 0;
+                return true;
+            }
             if line.text.is_empty() {
                 blank_run += 1;
                 let maximum = self
@@ -432,9 +510,10 @@ impl RenderBuffer {
 
         for boundary in &self.spacing {
             self.lines.retain(|line| {
-                !(line.text.is_empty()
-                    && boundary.after_line < line.source_line
-                    && line.source_line < boundary.before_line)
+                line.preserve_spacing
+                    || !(line.text.is_empty()
+                        && boundary.after_line < line.source_line
+                        && line.source_line < boundary.before_line)
             });
             let index = self
                 .lines
@@ -446,6 +525,7 @@ impl RenderBuffer {
                         source_line: boundary.before_line,
                         text: String::new(),
                         align_assignments: false,
+                        preserve_spacing: false,
                     },
                 );
             }
@@ -453,6 +533,10 @@ impl RenderBuffer {
 
         blank_run = 0;
         self.lines.retain(|line| {
+            if line.preserve_spacing {
+                blank_run = 0;
+                return true;
+            }
             if line.text.is_empty() {
                 blank_run += 1;
                 blank_run <= 2
@@ -1377,5 +1461,14 @@ mod tests {
     #[test]
     fn whitespace_only_lines_render_as_void_space() {
         assert_eq!(render("first.\n   \nsecond."), "first.\n\nsecond.");
+    }
+
+    #[test]
+    fn void_space_does_not_duplicate_preserved_string_content() {
+        let mut buffer = super::RenderBuffer::default();
+        buffer.push_clause(1, "format(\"\ncontent\n\n\", []).");
+        buffer.push_void(3);
+
+        assert_eq!(buffer.finish(), "    format(\"\ncontent\n\n\", []).");
     }
 }

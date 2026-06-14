@@ -1,6 +1,10 @@
 require "open3"
 require "tempfile"
 
+def dprint(s)
+  puts s if true
+end
+
 namespace :example do
   desc "Run example/scenarios.pl"
   task :run do
@@ -81,6 +85,7 @@ def run_corpuses(paths)
       end
       next if actual == expected
 
+			dprint "Pre create-file"
       warn "\n#{label}: output mismatch"
       Tempfile.create(["expected-", ".pl"]) do |expected_file|
         Tempfile.create(["actual-", ".pl"]) do |actual_file|
@@ -88,7 +93,8 @@ def run_corpuses(paths)
           expected_file.flush
           actual_file.write(actual)
           actual_file.flush
-          system("delta", expected_file.path, actual_file.path)
+          dprint "Running delta"
+          system("difft",expected_file.path, actual_file.path)
         end
       end
       failures << label
@@ -100,6 +106,7 @@ def run_corpuses(paths)
   puts "#{paths.length} corpus file(s) matched"
 end
 
+dprint "Corpus path init"
 corpus_paths = Dir[File.join(__dir__, "corpus", "*.pl")].sort
 
 namespace :corpus do
