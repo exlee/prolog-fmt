@@ -206,6 +206,10 @@ fn compose_clauses(buffer: &mut RenderBuffer, clauses: &[ClauseRef<'_>]) {
     for clause in clauses {
         if clause.disjunction.is_some() {
             buffer.push_aligned_clause(clause.span.start_line, &clause.render());
+        } else if clause.conditional.is_none()
+            && super::find_top_level_operator(clause.source, b":-").is_some()
+        {
+            buffer.push_compact_clause(clause.span.start_line, &clause.render());
         } else {
             buffer.push_clause(clause.span.start_line, &clause.render());
         }

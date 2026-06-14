@@ -98,6 +98,18 @@ fn multiline_single_clause_predicate_stays_multiline() {
 }
 
 #[test]
+fn missing_terminator_compacts_top_level_clause_whitespace() {
+    let document = explore_document(
+        "likes(Person, Food) :-\n    likes_food(Person, Food),\n    good_for_health(Food)\nhates(Person, Thing) :-\n    dislikes(Person, Thing),\n    dangerous(Thing),\n    not_allowed(Person, Thing).",
+    );
+
+    assert_eq!(
+        document.render(),
+        "likes(Person, Food) :-\n    likes_food(Person, Food),\n    good_for_health(Food) hates(Person, Thing) :- dislikes(Person, Thing),\n    dangerous(Thing),\n    not_allowed(Person, Thing)."
+    );
+}
+
+#[test]
 fn groups_continuous_initialization_items() {
     let document = explore_document(
         ":- use_module(a).\n:- use_module(b).\n\n:- initialization(main).\n:- setting(value).",

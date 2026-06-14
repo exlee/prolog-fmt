@@ -104,6 +104,16 @@ impl RenderBuffer {
         self.push_indented_code(source_line, &source, 1, false);
     }
 
+    pub fn push_compact_clause(&mut self, source_line: usize, source: &str) {
+        let source = without_comments(source);
+        self.push_indented_code(
+            source_line,
+            &compact_top_level_whitespace(&source),
+            1,
+            false,
+        );
+    }
+
     pub fn push_aligned_clause(&mut self, source_line: usize, source: &str) {
         let source = without_comments(source);
         self.push_indented_code(source_line, &source, 1, true);
@@ -610,6 +620,60 @@ fn format_multiline_brackets(source: &str) -> String {
                 index += 1;
             }
         }
+    }
+    output
+}
+
+fn compact_top_level_whitespace(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let mut output = String::with_capacity(source.len());
+    let mut nesting = Vec::new();
+    let mut quote = None;
+    let mut pending_space = false;
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !byte.is_ascii() {
+            let character = source[index..]
+                .chars()
+                .next()
+                .expect("non-ASCII byte begins a character");
+            output.push(character);
+            index += character.len_utf8();
+            continue;
+        }
+        if let Some(delimiter) = quote {
+            output.push(byte as char);
+            if byte == b'\\' && index + 1 < bytes.len() {
+                output.push(bytes[index + 1] as char);
+                index += 2;
+                continue;
+            }
+            if byte == delimiter {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        if nesting.is_empty() && byte.is_ascii_whitespace() {
+            pending_space = !output.is_empty();
+            index += 1;
+            continue;
+        }
+        if pending_space {
+            output.push(' ');
+            pending_space = false;
+        }
+        match byte {
+            b'\'' | b'"' | b'`' => quote = Some(byte),
+            b'(' | b'[' | b'{' => nesting.push(byte),
+            b')' | b']' | b'}' => {
+                nesting.pop();
+            }
+            _ => {}
+        }
+        output.push(byte as char);
+        index += 1;
     }
     output
 }
