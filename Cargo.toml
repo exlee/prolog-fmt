@@ -2,6 +2,22 @@
 name = "prolog-fmt"
 version = "0.1.0"
 edition = "2024"
+authors = ["Przemysław Alexander Kamiński <exlee@users.noreply.github.com>"]
+description = "Discovery-driven formatter for Prolog source files"
+repository = "https://github.com/exlee/prolog-fmt"
+license = "MIT"
+readme = "README.md"
+keywords = ["prolog", "formatter", "cli", "chr"]
+categories = ["command-line-utilities", "development-tools"]
+include = [
+    "/src/**/*",
+    "/tests/**/*",
+    "/corpus/**/*",
+    "/plugins/**/*",
+    "/scripts/**/*",
+    "/README.md",
+    "/LICENSE",
+]
 
 [dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
