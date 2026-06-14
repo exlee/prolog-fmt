@@ -88,6 +88,42 @@ fn grouped_single_clause_predicates_render_inline_without_spacing() {
 }
 
 #[test]
+fn predicate_group_spacing_depends_on_adjacent_members() {
+    let document = explore_document(
+        "value(X, 1) :- first(X).\n\nvalue(X, 2) :- second(X).\nvalue(X, _) :- third(X), fallback(X).",
+    );
+
+    assert_eq!(
+        document.render(),
+        "value(X, 1) :- first(X).\nvalue(X, 2) :- second(X).\n\nvalue(X, _) :-\n    third(X),\n    fallback(X)."
+    );
+}
+
+#[test]
+fn bridged_predicate_groups_preserve_void_space_groups() {
+    let document = explore_document("value(X) :- first(X).\n\n\nvalue(X) :- second(X).");
+    let groups: Vec<_> = document
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Group(Group::Continuous(group)) => Some(group),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(groups.len(), 2);
+    assert!(
+        groups
+            .iter()
+            .any(|group| matches!(group.items[0].as_ref(), Item::Predicate(_)))
+    );
+    assert!(groups.iter().any(|group| matches!(
+        group.items[0].as_ref(),
+        Item::Whitespace(Whitespace::VoidSpace(_))
+    )));
+}
+
+#[test]
 fn multiline_single_clause_predicate_stays_multiline() {
     let document = explore_document("value(X) :- body([one,\ntwo]).");
 

@@ -108,6 +108,10 @@ fn discover_groups<'source>(items: &[ItemRef<'source>], _state: &AppState) -> Ve
     let mut continuous = Vec::new();
     let mut index = 0;
     while index < items.len() {
+        if matches!(items[index].as_ref(), Item::Predicate(_)) {
+            index += 1;
+            continue;
+        }
         let Some(signature) = item_signature(&items[index]) else {
             index += 1;
             continue;
@@ -127,6 +131,43 @@ fn discover_groups<'source>(items: &[ItemRef<'source>], _state: &AppState) -> Ve
         index = end;
     }
 
+    let mut index = 0;
+    while index < items.len() {
+        if !matches!(items[index].as_ref(), Item::Predicate(_)) {
+            index += 1;
+            continue;
+        }
+        let signature = item_signature(&items[index]).expect("predicate has signature");
+        let mut members = vec![Arc::clone(&items[index])];
+        let mut cursor = index + 1;
+        let mut whitespace_lines = 0;
+        while cursor < items.len() {
+            if matches!(items[cursor].as_ref(), Item::Whitespace(_)) {
+                whitespace_lines +=
+                    items[cursor].span().end_line - items[cursor].span().start_line + 1;
+                cursor += 1;
+                continue;
+            }
+            let previous = members.last().expect("predicate group member");
+            if matches!(items[cursor].as_ref(), Item::Predicate(_))
+                && item_signature(&items[cursor]) == Some(signature)
+                && items[cursor].span().start_line
+                    <= previous.span().end_line + whitespace_lines + 1
+            {
+                members.push(Arc::clone(&items[cursor]));
+                whitespace_lines = 0;
+                cursor += 1;
+                continue;
+            }
+            break;
+        }
+        if members.len() >= 2 {
+            continuous.push(Arc::new(ContinuousGroup { items: members }));
+        }
+        index = cursor;
+    }
+
+    continuous.sort_by_key(|group| group.items[0].span().start);
     let mut groups: Vec<_> = continuous.iter().cloned().map(Group::Continuous).collect();
     let mut index = 0;
     while index < continuous.len() {

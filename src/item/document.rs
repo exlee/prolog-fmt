@@ -286,15 +286,10 @@ fn spacing_between_items(
     let next_group = item_group(next, entries);
     match (previous_group, next_group) {
         (Some(previous_group), Some(next_group)) if Arc::ptr_eq(previous_group, next_group) => {
-            Some(
-                if matches!(previous.as_ref(), Item::Predicate(_))
-                    && previous_group.items.iter().any(item_renders_multiline)
-                {
-                    1
-                } else {
-                    0
-                },
-            )
+            Some(usize::from(
+                matches!(previous.as_ref(), Item::Predicate(_))
+                    && (item_renders_multiline(previous) || item_renders_multiline(next)),
+            ))
         }
         (Some(_), Some(_)) => {
             if matches!(previous.as_ref(), Item::Initialization(_))
