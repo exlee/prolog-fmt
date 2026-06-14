@@ -511,13 +511,15 @@ fn make_clause<'source>(
     if start == end {
         return None;
     }
+    let source = &body[start..end];
     let absolute_start = raw.span.start + body_start + start;
     let absolute_end = raw.span.start + body_start + end;
     Some(Arc::new(Clause {
-        source: &body[start..end],
+        source,
         following,
         conditional: None,
         disjunction: None,
+        parenthesized_semicolon: make_parenthesized_semicolon_clause(source),
         span: Span {
             start: absolute_start,
             end: absolute_end,
@@ -569,6 +571,7 @@ fn make_conditional_clause<'source>(
                     .starts_with('\n'),
         }),
         disjunction: None,
+        parenthesized_semicolon: None,
         span: Span {
             start: absolute_start,
             end: absolute_end,
@@ -697,6 +700,7 @@ fn make_multiline_disjunction_clause<'source>(
             rendered,
             inline_with_head,
         }),
+        parenthesized_semicolon: None,
         span: Span {
             start: raw.span.start + body_start + source_start,
             end: raw.span.start + body_start + source_start + source.len(),
@@ -708,6 +712,45 @@ fn make_multiline_disjunction_clause<'source>(
             end_line: raw.span.end_line,
         },
     }))
+}
+
+fn make_parenthesized_semicolon_clause(source: &str) -> Option<ParenthesizedSemicolonClause> {
+    let source = source.trim();
+    let inner = source.strip_prefix('(')?.strip_suffix(')')?;
+    let semicolons: Vec<_> = top_level_separators(inner)?
+        .into_iter()
+        .filter_map(|(index, separator)| (separator == b';').then_some(index))
+        .collect();
+    if semicolons.is_empty() {
+        return None;
+    }
+
+    let mut branches = Vec::new();
+    let mut start = 0;
+    for semicolon in semicolons {
+        branches.push(inner[start..semicolon].trim());
+        start = semicolon + 1;
+    }
+    branches.push(inner[start..].trim());
+    if branches.iter().any(|branch| branch.is_empty()) {
+        return None;
+    }
+
+    let mut rendered = String::new();
+    for (branch_index, branch) in branches.into_iter().enumerate() {
+        for (line_index, line) in branch.lines().enumerate() {
+            if branch_index == 0 && line_index == 0 {
+                rendered.push_str("(  ");
+            } else if line_index == 0 {
+                rendered.push_str("\n;  ");
+            } else {
+                rendered.push_str("\n   ");
+            }
+            rendered.push_str(line.trim());
+        }
+    }
+    rendered.push_str("\n)");
+    Some(ParenthesizedSemicolonClause { rendered })
 }
 
 fn top_level_separators(source: &str) -> Option<Vec<(usize, u8)>> {
@@ -1269,7 +1312,9 @@ mod predicate;
 mod query;
 mod whitespace;
 
-use clause::{Clause, ClauseOperator, ConditionalClause, DisjunctionClause};
+use clause::{
+    Clause, ClauseOperator, ConditionalClause, DisjunctionClause, ParenthesizedSemicolonClause,
+};
 pub use comment::Comment;
 use comment::{BlockComment, InlineComment, LineComment, VerticalComment};
 pub use document::Document;

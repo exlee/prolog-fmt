@@ -322,6 +322,58 @@ fn conditional_is_one_clause_and_formats_from_arrow_newline() {
 }
 
 #[test]
+fn discovers_parenthesized_semicolon_clause() {
+    let source = "predicate :-
+(   rule(C,R) ->
+    Ds = RDs,
+    Rs = [R | RRs],
+    OCs = ROCs
+;   C = (handler _) ->
+    format('CHR compiler WARNING: ~w.\\n',[C]),
+    format('    `--> SICStus compatibility: ignoring handler/1 declaration.\\n',[]),
+    Ds = RDs
+;   C = (:- chr_option(OptionName,OptionValue)) ->
+    handle_option(OptionName,OptionValue)
+;   Ds = RDs,
+    OCs = [C|ROCs]
+),
+next.";
+    let document = explore_document(source);
+    let clause = document.entries.iter().find_map(|entry| match entry {
+        Entry::Item(item) => match item.as_ref() {
+            Item::Predicate(Predicate::Regular(predicate)) => predicate.clauses.first(),
+            _ => None,
+        },
+        _ => None,
+    });
+
+    assert!(
+        clause
+            .expect("predicate clause")
+            .parenthesized_semicolon
+            .is_some()
+    );
+    assert_eq!(
+        document.render(),
+        "predicate :-
+    (  rule(C,R) ->
+       Ds = RDs,
+       Rs = [R | RRs],
+       OCs = ROCs
+    ;  C = (handler _) ->
+       format('CHR compiler WARNING: ~w.\\n',[C]),
+       format('    `--> SICStus compatibility: ignoring handler/1 declaration.\\n',[]),
+       Ds = RDs
+    ;  C = (:- chr_option(OptionName,OptionValue)) ->
+       handle_option(OptionName,OptionValue)
+    ;  Ds = RDs,
+       OCs = [C|ROCs]
+    ),
+    next."
+    );
+}
+
+#[test]
 fn multiline_disjunction_is_one_clause_and_aligns_from_user_breaks() {
     let first = explore_document("test :- hello, one\n; two ; three ; four, end, is, near.");
     let second = explore_document("test :- hello, one ; two\n; three\n; four, end.");

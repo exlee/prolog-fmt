@@ -14,7 +14,7 @@ pub struct RenderBuffer {
 struct RenderedLine {
     source_line: usize,
     text: String,
-    code: bool,
+    align_assignments: bool,
 }
 
 #[derive(Debug)]
@@ -157,6 +157,12 @@ impl RenderBuffer {
     pub fn push_aligned_clause(&mut self, source_line: usize, source: &str) {
         let source = without_comments(source);
         self.push_indented_code(source_line, &source, 1, true);
+    }
+
+    pub fn push_structured_clause(&mut self, source_line: usize, source: &str) {
+        for (offset, line) in source.lines().enumerate() {
+            self.insert_rendered_line(source_line + offset, format!("{INDENT}{line}"), false);
+        }
     }
 
     fn push_indented_code(
@@ -310,7 +316,7 @@ impl RenderBuffer {
         self.insert_rendered_line(source_line, text, false);
     }
 
-    fn insert_rendered_line(&mut self, source_line: usize, text: String, code: bool) {
+    fn insert_rendered_line(&mut self, source_line: usize, text: String, align_assignments: bool) {
         let index = self
             .lines
             .partition_point(|line| line.source_line <= source_line);
@@ -319,7 +325,7 @@ impl RenderBuffer {
             RenderedLine {
                 source_line,
                 text,
-                code,
+                align_assignments,
             },
         );
     }
@@ -396,7 +402,7 @@ impl RenderBuffer {
                     RenderedLine {
                         source_line: member.source_line,
                         text: format!("{}{}", " ".repeat(comment_column), member.text),
-                        code: false,
+                        align_assignments: false,
                     },
                 );
             }
@@ -439,7 +445,7 @@ impl RenderBuffer {
                     RenderedLine {
                         source_line: boundary.before_line,
                         text: String::new(),
-                        code: false,
+                        align_assignments: false,
                     },
                 );
             }
@@ -460,7 +466,7 @@ impl RenderBuffer {
     fn align_assignments(&mut self) {
         let mut windows: Vec<AssignmentWindow> = Vec::new();
         for (line_index, line) in self.lines.iter().enumerate() {
-            if !line.code {
+            if !line.align_assignments {
                 continue;
             }
             let Some(assignment) = find_assignment(&line.text) else {

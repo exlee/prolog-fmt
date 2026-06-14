@@ -7,6 +7,7 @@ pub struct Clause<'source> {
     pub following: Option<ClauseOperator>,
     pub conditional: Option<ConditionalClause<'source>>,
     pub disjunction: Option<DisjunctionClause>,
+    pub parenthesized_semicolon: Option<ParenthesizedSemicolonClause>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -23,6 +24,11 @@ pub struct DisjunctionClause {
     pub inline_with_head: bool,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct ParenthesizedSemicolonClause {
+    pub rendered: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClauseOperator {
     Conjunction,
@@ -32,6 +38,9 @@ pub enum ClauseOperator {
 
 impl Clause<'_> {
     pub fn render(&self) -> String {
+        if let Some(parenthesized) = &self.parenthesized_semicolon {
+            return parenthesized.rendered.clone();
+        }
         if let Some(disjunction) = &self.disjunction {
             return disjunction.rendered.clone();
         }

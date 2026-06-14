@@ -208,6 +208,8 @@ fn compose_clauses(buffer: &mut RenderBuffer, clauses: &[ClauseRef<'_>]) {
         if prefix_vertical_pipe {
             buffer.push_clause(clause.span.start_line, &format!("| {}", clause.render()));
             prefix_vertical_pipe = false;
+        } else if clause.parenthesized_semicolon.is_some() {
+            buffer.push_structured_clause(clause.span.start_line, &clause.render());
         } else if clause.disjunction.is_some() {
             buffer.push_aligned_clause(clause.span.start_line, &clause.render());
         } else if clause.conditional.is_none()
