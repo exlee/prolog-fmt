@@ -440,6 +440,16 @@ fn inline_comment_ensures_space_after_marker() {
 }
 
 #[test]
+fn multi_percent_comment_markers_remain_intact() {
+    let document = explore_document("%%heading\n  %%%details\nfact. %%inline");
+
+    assert_eq!(
+        document.render(),
+        "%%heading\n%  %%details\n\nfact. %%inline"
+    );
+}
+
+#[test]
 fn primitive_comments_render_without_contextual_placement() {
     let document = explore_document("  %line\nfact. %inline");
     let comments: Vec<_> = document
