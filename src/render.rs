@@ -4,6 +4,7 @@ const INDENT: &str = "    ";
 pub struct RenderBuffer {
     lines: Vec<RenderedLine>,
     vertical_windows: Vec<VerticalWindow>,
+    predicate_alignments: Vec<Vec<usize>>,
     spacing: Vec<SpacingBoundary>,
     rendered_through: usize,
 }
@@ -17,6 +18,7 @@ struct RenderedLine {
 #[derive(Debug)]
 struct VerticalWindow {
     end_line: usize,
+    eof_only: bool,
     blocks: Vec<VerticalBlock>,
 }
 
@@ -45,6 +47,23 @@ impl RenderBuffer {
     where
         T: Into<String>,
     {
+        let comments: Vec<_> = comments.into_iter().collect();
+        let Some(first) = comments.first() else {
+            return;
+        };
+        let start_line = first.0;
+        let end_line = comments.last().expect("vertical comment member").0;
+        self.schedule_vertical_for_range(start_line, end_line, comments);
+    }
+
+    pub fn schedule_vertical_for_range<T>(
+        &mut self,
+        start_line: usize,
+        end_line: usize,
+        comments: impl IntoIterator<Item = (usize, T)>,
+    ) where
+        T: Into<String>,
+    {
         let comments: Vec<_> = comments
             .into_iter()
             .map(|(source_line, text)| VerticalMember {
@@ -52,15 +71,12 @@ impl RenderBuffer {
                 text: text.into(),
             })
             .collect();
-        let Some(first) = comments.first() else {
+        if comments.is_empty() {
             return;
-        };
+        }
         let block = VerticalBlock {
-            start_line: first.source_line,
-            end_line: comments
-                .last()
-                .expect("vertical comment member")
-                .source_line,
+            start_line,
+            end_line,
             comments,
         };
         if let Some(window) = self.vertical_windows.last_mut()
@@ -71,8 +87,23 @@ impl RenderBuffer {
         } else {
             self.vertical_windows.push(VerticalWindow {
                 end_line: block.end_line,
+                eof_only: false,
                 blocks: vec![block],
             });
+        }
+    }
+
+    pub fn schedule_body_comments<T>(
+        &mut self,
+        start_line: usize,
+        end_line: usize,
+        comments: impl IntoIterator<Item = (usize, T)>,
+    ) where
+        T: Into<String>,
+    {
+        self.schedule_vertical_for_range(start_line, end_line, comments);
+        if let Some(window) = self.vertical_windows.last_mut() {
+            window.eof_only = true;
         }
     }
 
@@ -208,6 +239,25 @@ impl RenderBuffer {
         }
     }
 
+    pub fn push_contextual_line_comment(&mut self, source_line: usize, text: &str) {
+        let indentation = self
+            .lines
+            .iter()
+            .filter(|line| line.source_line <= source_line && !line.text.trim().is_empty())
+            .next_back()
+            .map_or(0, |line| line.text.len() - line.text.trim_start().len());
+        self.push_block(
+            source_line,
+            format!("{}{}", " ".repeat(indentation), text.trim()),
+        );
+    }
+
+    pub fn schedule_predicate_alignment(&mut self, source_lines: Vec<usize>) {
+        if source_lines.len() >= 2 {
+            self.predicate_alignments.push(source_lines);
+        }
+    }
+
     pub fn complete_through(&mut self, source_line: usize) {
         self.rendered_through = self.rendered_through.max(source_line);
         self.flush_vertical_windows(false);
@@ -222,6 +272,7 @@ impl RenderBuffer {
     }
 
     pub fn finish(mut self) -> String {
+        self.align_predicate_separators();
         self.align_assignments();
         self.flush_vertical_windows(true);
         self.apply_spacing();
@@ -240,11 +291,9 @@ impl RenderBuffer {
     }
 
     fn flush_vertical_windows(&mut self, eof: bool) {
-        while self
-            .vertical_windows
-            .first()
-            .is_some_and(|window| eof || window.end_line <= self.rendered_through)
-        {
+        while self.vertical_windows.first().is_some_and(|window| {
+            eof || (!window.eof_only && window.end_line <= self.rendered_through)
+        }) {
             let window = self.vertical_windows.remove(0);
             self.apply_vertical_window(window);
         }
@@ -262,7 +311,7 @@ impl RenderBuffer {
             .map(|line| line.text.chars().count())
             .max()
             .unwrap_or_default();
-        let comment_column = width + 2;
+        let comment_column = width + 1;
 
         for member in window.blocks.into_iter().flat_map(|block| block.comments) {
             if let Some(line) = self
@@ -403,6 +452,30 @@ impl RenderBuffer {
                         assignment.suffix
                     )
                 };
+            }
+        }
+    }
+
+    fn align_predicate_separators(&mut self) {
+        for source_lines in &self.predicate_alignments {
+            let members: Vec<_> = self
+                .lines
+                .iter()
+                .enumerate()
+                .filter_map(|(index, line)| {
+                    source_lines
+                        .contains(&line.source_line)
+                        .then(|| line.text.find(":-").map(|separator| (index, separator)))
+                        .flatten()
+                })
+                .collect();
+            let Some(width) = members.iter().map(|(_, separator)| *separator).max() else {
+                continue;
+            };
+            for (index, separator) in members {
+                self.lines[index]
+                    .text
+                    .insert_str(separator, &" ".repeat(width - separator));
             }
         }
     }
@@ -942,7 +1015,7 @@ mod tests {
     fn comments_render_once_from_discovered_comment_entities() {
         assert_eq!(
             render("value(X) :- first(X), % inline\n  % line\n second(X)."),
-            "value(X) :-\n    first(X), % inline\n  % line\n    second(X)."
+            "value(X) :-\n    first(X),  % inline\n    % line\n    second(X)."
         );
     }
 
@@ -950,7 +1023,7 @@ mod tests {
     fn vertical_inline_comments_integrate_through_the_buffer() {
         assert_eq!(
             render("first. % one\nsecond. % two"),
-            "first.   % one\n\nsecond.  % two"
+            "first.  % one\n\nsecond. % two"
         );
     }
 
@@ -969,7 +1042,7 @@ mod tests {
 
         assert_eq!(
             buffer.finish(),
-            "first   % one\nsecond  % two\nthird   % three\n        % four"
+            "first  % one\nsecond % two\nthird  % three\n       % four"
         );
     }
 
@@ -979,7 +1052,7 @@ mod tests {
             render(
                 "a. % one\nlong. % two\nx.\ny.\nbb. % three\nlengthiest. % four\nz.\nw.\nq. % five\nwide. % six"
             ),
-            "a.           % one\n\nlong.        % two\n\nx.\n\ny.\n\nbb.          % three\n\nlengthiest.  % four\n\nz.\n\nw.\n\nq.           % five\n\nwide.        % six"
+            "a.          % one\n\nlong.       % two\n\nx.\n\ny.\n\nbb.         % three\n\nlengthiest. % four\n\nz.\n\nw.\n\nq.          % five\n\nwide.       % six"
         );
     }
 
@@ -987,7 +1060,7 @@ mod tests {
     fn vertical_blocks_four_lines_apart_use_separate_alignment_windows() {
         assert_eq!(
             render("a. % one\nbb. % two\nx.\ny.\nz.\nlongest. % three\nq. % four"),
-            "a.   % one\n\nbb.  % two\n\nx.\n\ny.\n\nz.\n\nlongest.  % three\n\nq.        % four"
+            "a.  % one\n\nbb. % two\n\nx.\n\ny.\n\nz.\n\nlongest. % three\n\nq.       % four"
         );
     }
 
@@ -1010,7 +1083,7 @@ mod tests {
             render(
                 "same(X) :- first(X).\nsame(X) :- second(X).\nsame(X,Y) :- first(X,Y).\nsame(X,Y) :- second(X,Y).\nother(X) :- first(X).\nother(X) :- second(X)."
             ),
-            "same(X) :- first(X).\nsame(X) :- second(X).\n\nsame(X,Y) :- first(X,Y).\nsame(X,Y) :- second(X,Y).\n\n\nother(X) :- first(X).\nother(X) :- second(X)."
+            "same(X)   :- first(X).\nsame(X)   :- second(X).\n\nsame(X,Y) :- first(X,Y).\nsame(X,Y) :- second(X,Y).\n\n\nother(X) :- first(X).\nother(X) :- second(X)."
         );
     }
 
@@ -1145,7 +1218,7 @@ mod tests {
         buffer.append_to_last_line(".");
         buffer.complete_through(2);
 
-        assert_eq!(buffer.finish(), "first,   % one\nsecond.  % two");
+        assert_eq!(buffer.finish(), "first,  % one\nsecond. % two");
     }
 
     #[test]
