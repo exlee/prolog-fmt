@@ -299,7 +299,37 @@ impl RenderBuffer {
         }
     }
 
-    fn apply_vertical_window(&mut self, window: VerticalWindow) {
+    fn apply_vertical_window(&mut self, mut window: VerticalWindow) {
+        let comment_width = window
+            .blocks
+            .iter()
+            .flat_map(|block| &block.comments)
+            .map(|member| member.text.chars().count())
+            .max()
+            .unwrap_or_default();
+        for member in window
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.comments)
+        {
+            let Some(content) = member.text.strip_prefix("% ") else {
+                continue;
+            };
+            let mut characters = content.chars();
+            let Some(drawing) = characters.next() else {
+                continue;
+            };
+            if drawing == '%'
+                || drawing.is_alphanumeric()
+                || !characters.all(|other| other == drawing)
+            {
+                continue;
+            }
+            member.text = format!(
+                "% {}",
+                drawing.to_string().repeat(comment_width.saturating_sub(2))
+            );
+        }
         let width = self
             .lines
             .iter()

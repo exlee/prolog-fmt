@@ -1,3 +1,4 @@
+use super::comment::render_comment_block;
 use super::*;
 use crate::render::RenderBuffer;
 use std::sync::Arc;
@@ -101,7 +102,15 @@ impl Document<'_> {
                     .map(|comment| (comment.span.start_line, comment.render()))
                     .collect();
                 if !comments.is_empty() {
-                    buffer.schedule_body_comments(span.start_line, span.end_line, comments);
+                    let lines: Vec<_> = comments.iter().map(|(_, line)| line.clone()).collect();
+                    buffer.schedule_body_comments(
+                        span.start_line,
+                        span.end_line,
+                        comments
+                            .into_iter()
+                            .zip(render_comment_block(lines))
+                            .map(|((line, _), rendered)| (line, rendered)),
+                    );
                 }
             }
         }

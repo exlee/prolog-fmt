@@ -426,6 +426,28 @@ fn block_comment_renders_members_and_moves_indented_markers() {
 }
 
 #[test]
+fn comment_blocks_expand_drawing_markers_to_the_longest_line() {
+    let document = explore_document(
+        "% =\n% Hello !!!\n% =\n\n% % %\n% Hello !!!\n% % %\n\n% |\n% Hello !!!\n% |",
+    );
+
+    assert_eq!(
+        document.render(),
+        "% =========\n% Hello !!!\n% =========\n\n% % %\n% Hello !!!\n% % %\n\n% |||||||||\n% Hello !!!\n% |||||||||"
+    );
+}
+
+#[test]
+fn vertical_comments_expand_drawing_markers_to_the_longest_comment() {
+    let document = explore_document("first. % =\nsecond. % Hello !!!\nthird. % =");
+
+    assert_eq!(
+        document.render(),
+        "first.  % =========\n\nsecond. % Hello !!!\n\nthird.  % ========="
+    );
+}
+
+#[test]
 fn standalone_line_comment_keeps_placement() {
     let document = explore_document("  %explanation");
 

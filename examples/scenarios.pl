@@ -10,9 +10,9 @@
 #define(next(V), Out) :- succ(V,Out).
 #define(append(L,N), Out) :- concat(L, [N], Out).
 
-% ═══════════════════════════════════════════════════════════════
+% ═══════════════════════════════
 % Helpers — declarative classifications used by after/2 rules
-% ═══════════════════════════════════════════════════════════════
+% ═══════════════════════════════════════════════════════
 
 % Pages visible to anonymous (no login required)
 anon_page(landing).             % /

@@ -1,6 +1,7 @@
 % vim: ft=prolog
 % comment formatting goodies
 % discover and fill drawing lines
+% some characters are excluded: % / | :
 % <<<
 % =
 % Hello !!!
@@ -26,3 +27,8 @@
 % Hello !!!
 % |||||||||
 % <<<
+% AAAAAAAAAAA
+% /
+% >>>
+% AAAAAAAAAAA
+% /

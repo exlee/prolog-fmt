@@ -89,15 +89,19 @@ impl VerticalComment<'_> {
         buffer.schedule_vertical(
             self.comments
                 .iter()
-                .map(|comment| (comment.span.start_line, comment.render())),
+                .zip(render_comment_block(
+                    self.comments.iter().map(|comment| comment.render()),
+                ))
+                .map(|(comment, rendered)| (comment.span.start_line, rendered)),
         );
     }
 }
 
 impl BlockComment<'_> {
     pub fn compose(&self, buffer: &mut RenderBuffer) {
-        for comment in &self.comments {
-            let rendered = comment.render();
+        for (comment, rendered) in self.comments.iter().zip(render_comment_block(
+            self.comments.iter().map(|comment| comment.render()),
+        )) {
             let trimmed = rendered.trim_start();
             let text = if let Some(content) = trimmed.strip_prefix('%') {
                 let indentation = &rendered[..rendered.len() - trimmed.len()];
@@ -108,6 +112,37 @@ impl BlockComment<'_> {
             buffer.push_block(comment.span.start_line, text);
         }
     }
+}
+
+pub(super) fn render_comment_block(comments: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut comments: Vec<_> = comments.into_iter().collect();
+    let width = comments
+        .iter()
+        .map(|comment| comment.chars().count())
+        .max()
+        .unwrap_or_default();
+    for comment in &mut comments {
+        let trimmed = comment.trim_start();
+        let Some(content) = trimmed.strip_prefix("% ") else {
+            continue;
+        };
+        let mut characters = content.chars();
+        let Some(drawing) = characters.next() else {
+            continue;
+        };
+        if drawing == '%' || drawing.is_alphanumeric() || !characters.all(|other| other == drawing)
+        {
+            continue;
+        }
+        let indentation = &comment[..comment.len() - trimmed.len()];
+        *comment = format!(
+            "{indentation}% {}",
+            drawing
+                .to_string()
+                .repeat(width.saturating_sub(indentation.chars().count() + 2))
+        );
+    }
+    comments
 }
 
 impl InlineComment<'_> {
