@@ -455,8 +455,26 @@ fn splits_and_formats_chr_rules_with_vertical_pipe() {
                 "kept(X) ==> guard(X) | first(X), second(X).\nremove(X) <=> body(X).\nkeep(X) \\ remove(X) <=> guard(X) | body(X)."
             )
             .render(),
-            "kept(X) ==>\n    guard(X)\n    | first(X),\n    second(X).\n\nremove(X) <=>\n    body(X).\n\nkeep(X) \\ remove(X) <=>\n    guard(X)\n    | body(X)."
+            "kept(X) ==>\n    guard(X)\n    | first(X),\n    second(X).\n\nremove(X) <=> body(X).\n\nkeep(X) \\ remove(X) <=>\n    guard(X)\n    | body(X)."
         );
+}
+
+#[test]
+fn single_clause_chr_rules_render_inline() {
+    let document = explore_document(
+        "state(S) <=> true.
+visit(P) ==> transition(P).
+keep(X) \\ remove(X) <=> updated(X).",
+    );
+
+    assert_eq!(
+        document.render(),
+        "state(S) <=> true.
+
+visit(P) ==> transition(P).
+
+keep(X) \\ remove(X) <=> updated(X)."
+    );
 }
 
 #[test]

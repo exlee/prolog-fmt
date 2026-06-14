@@ -182,6 +182,20 @@ impl CHRPredicate<'_> {
             Self::Simpagation(value) => value.render(buffer),
         }
     }
+
+    pub(super) fn renders_inline(&self) -> bool {
+        match self {
+            Self::OneSided(value) => {
+                chr_rule_renders_inline(value.head, &value.clauses, value.tainted)
+            }
+            Self::Simplification(value) => {
+                chr_rule_renders_inline(value.head, &value.clauses, value.tainted)
+            }
+            Self::Simpagation(value) => {
+                chr_rule_renders_inline(value.head, &value.clauses, value.tainted)
+            }
+        }
+    }
 }
 
 fn render_chr_rule(
@@ -197,9 +211,20 @@ fn render_chr_rule(
         buffer.push_discovered_source(span.start_line, source);
         return;
     }
+    if chr_rule_renders_inline(head, clauses, tainted) {
+        buffer.push_code_block(
+            span.start_line,
+            &format!("{head} {operator} {}.", clauses[0].render()),
+        );
+        return;
+    }
     buffer.push_code_block(span.start_line, &format!("{head} {operator}"));
     compose_clauses(buffer, clauses);
     buffer.append_to_last_line(".");
+}
+
+fn chr_rule_renders_inline(head: &str, clauses: &[ClauseRef<'_>], tainted: bool) -> bool {
+    !tainted && !head.contains('\n') && clauses.len() == 1 && !clauses[0].render().contains('\n')
 }
 
 fn compose_clauses(buffer: &mut RenderBuffer, clauses: &[ClauseRef<'_>]) {

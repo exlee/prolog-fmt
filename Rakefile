@@ -17,6 +17,15 @@ namespace :example do
   end
 end
 
+namespace :sample do
+  desc "Run random sample"
+  task :random do
+    Dir.chdir(__dir__) do
+      sh "fd . -e pl samples -uuu | shuf | head -1 | xargs scripts/diff.rb"
+    end
+  end
+end
+
 def parse_corpus(path)
   cases = []
   input = nil

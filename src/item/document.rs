@@ -367,11 +367,7 @@ fn free_item_spacing(item: &ItemRef<'_>) -> usize {
 fn item_renders_multiline(item: &ItemRef<'_>) -> bool {
     match item.as_ref() {
         Item::Predicate(Predicate::Regular(predicate)) => !predicate.renders_inline(),
-        Item::Predicate(Predicate::CHR(CHRPredicate::OneSided(predicate))) => !predicate.tainted,
-        Item::Predicate(Predicate::CHR(CHRPredicate::Simplification(predicate))) => {
-            !predicate.tainted
-        }
-        Item::Predicate(Predicate::CHR(CHRPredicate::Simpagation(predicate))) => !predicate.tainted,
+        Item::Predicate(Predicate::CHR(predicate)) => !predicate.renders_inline(),
         item => item.span().start_line < item.span().end_line,
     }
 }

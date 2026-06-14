@@ -10,8 +10,7 @@ kept(X) ==>
     | first(X),
     second(X).
 
-remove(X) <=>
-    body(X).
+remove(X) <=> body(X).
 
 keep(X) \ remove(X) <=>
     guard(X)
