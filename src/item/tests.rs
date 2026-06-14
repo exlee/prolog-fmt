@@ -135,6 +135,41 @@ fn groups_continuous_initialization_items() {
 }
 
 #[test]
+fn distinguishes_initialization_calls_from_declarations() {
+    let document = explore_document(":- use_module(a).\n:- dynamic foo/1, bar/2.");
+    let initializations: Vec<_> = document
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Item(item) => match item.as_ref() {
+                Item::Initialization(initialization) => Some(initialization),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+
+    assert!(matches!(initializations[0].kind, InitializationKind::Call));
+    assert!(matches!(
+        &initializations[1].kind,
+        InitializationKind::Declaration { name, declarations }
+            if *name == "dynamic" && *declarations == ["foo/1", "bar/2"]
+    ));
+}
+
+#[test]
+fn renders_single_declaration_inline_and_multiple_declarations_multiline() {
+    let document = explore_document(
+        ":- dynamic foo/1.\n:- chr_constraint state/1, transition/2, action(pair(A, B)).",
+    );
+
+    assert_eq!(
+        document.render(),
+        ":- dynamic foo/1.\n:- chr_constraint\n    state/1,\n    transition/2,\n    action(pair(A, B))."
+    );
+}
+
+#[test]
 fn trailing_inline_comments_do_not_split_fact_group() {
     let source = (1..=9)
         .map(|number| format!("anon_page(page_{number}). % /{number}\n"))

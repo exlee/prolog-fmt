@@ -168,14 +168,56 @@ fn explore_item<'source>(raw: RawItem<'source>, state: &AppState) -> Item<'sourc
             source: raw.source,
             span: raw.span,
         }),
-        BroadItem::Initialization => Item::Initialization(Initialization {
-            source: raw.source,
-            span: raw.span,
-        }),
+        BroadItem::Initialization => Item::Initialization(explore_initialization(raw)),
         BroadItem::Macro => Item::Macro(MacroItem {
             source: raw.source,
             span: raw.span,
         }),
+    }
+}
+
+fn explore_initialization(raw: RawItem<'_>) -> Initialization<'_> {
+    let directive = raw
+        .source
+        .trim()
+        .strip_prefix(":-")
+        .and_then(|source| source.strip_suffix('.'))
+        .map(str::trim);
+    let kind = directive
+        .and_then(|directive| {
+            let name_end = directive
+                .bytes()
+                .position(|byte| byte.is_ascii_whitespace() || byte == b'(')
+                .unwrap_or(directive.len());
+            let following = &directive[name_end..];
+            if following.is_empty()
+                || following.starts_with('(')
+                || !following.starts_with(char::is_whitespace)
+            {
+                return None;
+            }
+
+            let name = &directive[..name_end];
+            let body = following.trim();
+            let separators = top_level_separators(body)?;
+            let mut declarations = Vec::new();
+            let mut start = 0;
+            for (index, separator) in separators {
+                if separator == b',' {
+                    declarations.push(body[start..index].trim());
+                    start = index + 1;
+                }
+            }
+            declarations.push(body[start..].trim());
+            (!name.is_empty() && declarations.iter().all(|item| !item.is_empty()))
+                .then_some(InitializationKind::Declaration { name, declarations })
+        })
+        .unwrap_or(InitializationKind::Call);
+
+    Initialization {
+        source: raw.source,
+        span: raw.span,
+        kind,
     }
 }
 
@@ -1191,7 +1233,7 @@ pub use comment::Comment;
 use comment::{BlockComment, InlineComment, LineComment, VerticalComment};
 pub use document::Document;
 use fact::Fact;
-use initialization::Initialization;
+use initialization::{Initialization, InitializationKind};
 use macro_item::MacroItem;
 pub use model::Item;
 pub use predicate::{CHRPredicate, Predicate};
