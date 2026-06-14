@@ -10,6 +10,39 @@ calls and declarations, queries, DCGs, CHR rules, comments, bracket layout,
 spacing, and several alignment rules. SWI-Prolog macro discovery is available
 with `--swi` (though there are no specific rules for formatting).
 
+## Pitch
+
+- it is authorative and it will vomit letters on the screen if you forget a comma or a dot
+  (making mistakes easier to spot)
+  ```
+        remove  │
+        this dot│ % after (easy to stop an issue):
+               ││
+  first :-     ││ first :-
+      one,     ││     one,
+      two,     ││     two,
+      three.◀──┘│     three second :- alpha,
+                │
+  second :-     │     beta.
+      alpha,    │
+      beta.     │
+  ```
+- it formats brackets[^brackets] depending on newline position
+ (e.g. inserting newline after 2nd item will keep 2 items per row)
+
+- it's fast; Rust, so there's almost non-existant startup, in fact:
+  ```text
+  $ wc -l samples/chr/chr_translate_bootstrap.pl
+      2496 samples/chr/chr_translate_bootstrap.pl
+
+  $ hyperfine "target/debug/prolog-fmt samples/chr/chr_translate_bootstrap.pl"
+  Benchmark 1: target/debug/prolog-fmt samples/chr/chr_translate_bootstrap.pl
+    Time (mean ± σ):      34.2 ms ±   0.7 ms    [User: 33.0 ms, System: 2.7 ms]
+    Range (min … max):    32.7 ms …  35.8 ms    78 runs
+  ```
+
+[^brackets]: all kind of - square-brackets, braces, parentheses, angled etc.
+
 ## Authoritative Formatting
 
 `prolog-fmt` takes an authoritative approach rather than an adjustive
