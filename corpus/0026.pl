@@ -6,3 +6,18 @@ main :- this.
 % vim: ft=prolog
 
 main :- this.
+% <<<
+% vim: ft=prolog
+main :-
+    this,
+
+
+    that.
+% >>>
+% vim: ft=prolog
+
+main :-
+    this,
+
+    that.
+

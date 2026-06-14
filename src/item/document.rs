@@ -93,6 +93,9 @@ impl Document<'_> {
         for entry in &self.entries {
             if let Entry::Item(item) = entry {
                 let span = inline_alignment_span(item);
+                if matches!(item.as_ref(), Item::Predicate(_)) {
+                    buffer.set_blank_line_cap(span.start_line, span.end_line, 1);
+                }
                 let comments: Vec<_> = inline_comments
                     .iter()
                     .filter(|comment| {

@@ -98,6 +98,16 @@ fn multiline_single_clause_predicate_stays_multiline() {
 }
 
 #[test]
+fn predicate_bodies_preserve_at_most_one_blank_line() {
+    let document = explore_document("main :-\n    one,\n\n\n    two,\n\n\n    three.");
+
+    assert_eq!(
+        document.render(),
+        "main :-\n    one,\n\n    two,\n\n    three."
+    );
+}
+
+#[test]
 fn missing_terminator_compacts_top_level_clause_whitespace() {
     let document = explore_document(
         "likes(Person, Food) :-\n    likes_food(Person, Food),\n    good_for_health(Food)\nhates(Person, Thing) :-\n    dislikes(Person, Thing),\n    dangerous(Thing),\n    not_allowed(Person, Thing).",
@@ -165,7 +175,7 @@ fn renders_single_declaration_inline_and_multiple_declarations_multiline() {
 
     assert_eq!(
         document.render(),
-        ":- dynamic foo/1.\n:- chr_constraint\n    state/1,\n    transition/2,\n    action(pair(A, B))."
+        ":- dynamic foo/1.\n:- chr_constraint\n     state/1,\n     transition/2,\n     action(pair(A, B))."
     );
 }
 

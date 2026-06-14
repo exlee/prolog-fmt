@@ -6,6 +6,7 @@ pub struct RenderBuffer {
     vertical_windows: Vec<VerticalWindow>,
     predicate_alignments: Vec<Vec<usize>>,
     spacing: Vec<SpacingBoundary>,
+    blank_line_caps: Vec<BlankLineCap>,
     rendered_through: usize,
 }
 
@@ -40,6 +41,13 @@ struct SpacingBoundary {
     after_line: usize,
     before_line: usize,
     blank_lines: usize,
+}
+
+#[derive(Debug)]
+struct BlankLineCap {
+    start_line: usize,
+    end_line: usize,
+    maximum: usize,
 }
 
 impl RenderBuffer {
@@ -271,6 +279,14 @@ impl RenderBuffer {
         });
     }
 
+    pub fn set_blank_line_cap(&mut self, start_line: usize, end_line: usize, maximum: usize) {
+        self.blank_line_caps.push(BlankLineCap {
+            start_line,
+            end_line,
+            maximum,
+        });
+    }
+
     pub fn finish(mut self) -> String {
         self.align_predicate_separators();
         self.align_assignments();
@@ -369,6 +385,26 @@ impl RenderBuffer {
     }
 
     fn apply_spacing(&mut self) {
+        let mut blank_run = 0;
+        self.lines.retain(|line| {
+            if line.text.is_empty() {
+                blank_run += 1;
+                let maximum = self
+                    .blank_line_caps
+                    .iter()
+                    .filter(|cap| {
+                        cap.start_line <= line.source_line && line.source_line <= cap.end_line
+                    })
+                    .map(|cap| cap.maximum)
+                    .min()
+                    .unwrap_or(2);
+                blank_run <= maximum
+            } else {
+                blank_run = 0;
+                true
+            }
+        });
+
         for boundary in &self.spacing {
             self.lines.retain(|line| {
                 !(line.text.is_empty()
@@ -389,7 +425,7 @@ impl RenderBuffer {
             }
         }
 
-        let mut blank_run = 0;
+        blank_run = 0;
         self.lines.retain(|line| {
             if line.text.is_empty() {
                 blank_run += 1;

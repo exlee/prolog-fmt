@@ -29,7 +29,7 @@ impl Initialization<'_> {
             rendered.push(' ');
         } else {
             rendered.push('\n');
-            // 6 spaces (for better visual alignment)
+            // 5 spaces for visual separation from ordinary predicate clauses.
             rendered.push_str("     ");
         }
         for (index, declaration) in declarations.iter().enumerate() {
