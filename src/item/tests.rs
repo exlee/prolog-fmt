@@ -303,7 +303,7 @@ fn splits_and_formats_chr_rules_with_vertical_pipe() {
                 "kept(X) ==> guard(X) | first(X), second(X).\nremove(X) <=> body(X).\nkeep(X) \\ remove(X) <=> guard(X) | body(X)."
             )
             .render(),
-            "kept(X) ==>\n    guard(X) |\n    first(X),\n    second(X).\n\nremove(X) <=>\n    body(X).\n\nkeep(X) \\ remove(X) <=>\n    guard(X) |\n    body(X)."
+            "kept(X) ==>\n    guard(X)\n    | first(X),\n    second(X).\n\nremove(X) <=>\n    body(X).\n\nkeep(X) \\ remove(X) <=>\n    guard(X)\n    | body(X)."
         );
 }
 

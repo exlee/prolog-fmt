@@ -203,8 +203,12 @@ fn render_chr_rule(
 }
 
 fn compose_clauses(buffer: &mut RenderBuffer, clauses: &[ClauseRef<'_>]) {
+    let mut prefix_vertical_pipe = false;
     for clause in clauses {
-        if clause.disjunction.is_some() {
+        if prefix_vertical_pipe {
+            buffer.push_clause(clause.span.start_line, &format!("| {}", clause.render()));
+            prefix_vertical_pipe = false;
+        } else if clause.disjunction.is_some() {
             buffer.push_aligned_clause(clause.span.start_line, &clause.render());
         } else if clause.conditional.is_none()
             && super::find_top_level_operator(clause.source, b":-").is_some()
@@ -214,7 +218,11 @@ fn compose_clauses(buffer: &mut RenderBuffer, clauses: &[ClauseRef<'_>]) {
             buffer.push_clause(clause.span.start_line, &clause.render());
         }
         if let Some(operator) = clause.following {
-            buffer.append_to_last_line(operator.render());
+            if operator == super::ClauseOperator::VerticalPipe {
+                prefix_vertical_pipe = true;
+            } else {
+                buffer.append_to_last_line(operator.render());
+            }
         }
     }
 }

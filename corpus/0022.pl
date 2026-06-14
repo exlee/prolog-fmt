@@ -17,7 +17,7 @@ state(S) <=>
 
 state(S) ==>
     workable_state(S)
-    | transition(S, visit_page). 
+    | transition(S, visit_page).
 
 
 transition(S, visit_page), is_page(P) ==>
@@ -28,4 +28,3 @@ transition(S, #{visit: P} ) ==>
     workable_state(S),
     \+ memberchk(visit(_), S.history)
     | next_state(S, visit(P)).
-
