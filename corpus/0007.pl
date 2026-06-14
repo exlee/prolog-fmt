@@ -21,8 +21,9 @@ non_broken(_) :- a, b,
 % >>>
 broken(X) :- first(X), second((X).
 
-non_broken(_) :- a,
-                 b,
-                 c,
-                 d,
-                 e.
+non_broken(_) :-
+    a,
+    b,
+    c,
+    d,
+    e.

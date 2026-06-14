@@ -121,6 +121,7 @@ impl RenderBuffer {
         let mut delimiters = Vec::new();
         let mut quote = None;
         let mut block_comment = false;
+        let mut formatted_offset = 0;
         for (offset, line) in formatted.lines().enumerate() {
             let alignment = if preserve_alignment {
                 line.len() - line.trim_start().len()
@@ -138,7 +139,18 @@ impl RenderBuffer {
                     .take_while(|byte| matches!(byte, b')' | b']' | b'}'))
                     .count()
             };
-            let depth = delimiters.len().saturating_sub(leading_closers);
+            let depth = delimiters
+                .iter()
+                .filter(|(_, multiline)| *multiline)
+                .count()
+                .saturating_sub(
+                    delimiters
+                        .iter()
+                        .rev()
+                        .take(leading_closers)
+                        .filter(|(_, multiline)| *multiline)
+                        .count(),
+                );
             self.insert_line(
                 if expanded_brackets {
                     source_line
@@ -152,7 +164,15 @@ impl RenderBuffer {
                     line
                 ),
             );
-            scan_delimiters(line, &mut delimiters, &mut quote, &mut block_comment);
+            scan_delimiters(
+                &formatted,
+                formatted_offset,
+                line,
+                &mut delimiters,
+                &mut quote,
+                &mut block_comment,
+            );
+            formatted_offset += line.len() + 1;
         }
     }
 
@@ -782,8 +802,10 @@ fn without_comments(source: &str) -> String {
 }
 
 fn scan_delimiters(
+    source: &str,
+    line_start: usize,
     line: &str,
-    delimiters: &mut Vec<u8>,
+    delimiters: &mut Vec<(u8, bool)>,
     quote: &mut Option<u8>,
     block_comment: &mut bool,
 ) {
@@ -818,7 +840,13 @@ fn scan_delimiters(
                     index += 2;
                     continue;
                 }
-                b'(' | b'[' | b'{' => delimiters.push(byte),
+                b'(' | b'[' | b'{' => {
+                    let opening = line_start + index;
+                    let multiline = matching_bracket(source, opening).is_some_and(|closing| {
+                        first_top_level_newline(&source[opening + 1..closing]).is_some()
+                    });
+                    delimiters.push((byte, multiline));
+                }
                 b')' | b']' | b'}' => {
                     delimiters.pop();
                 }
@@ -957,17 +985,14 @@ mod tests {
 
     #[test]
     fn multiline_brackets_in_terms_use_first_newline_as_row_width() {
-        assert_eq!(
-            render("value([\na,b,c\n])."),
-            "value([\n        a, b, c\n])."
-        );
+        assert_eq!(render("value([\na,b,c\n])."), "value([\n    a, b, c\n]).");
         assert_eq!(
             render("value([a,\nb,c])."),
-            "value([\n        a,\n        b,\n        c\n])."
+            "value([\n    a,\n    b,\n    c\n])."
         );
         assert_eq!(
             render("value([a,b,\nc,d,e])."),
-            "value([\n        a, b,\n        c, d,\n        e\n])."
+            "value([\n    a, b,\n    c, d,\n    e\n])."
         );
     }
 
@@ -975,7 +1000,7 @@ mod tests {
     fn multiline_brackets_format_from_inner_to_outer() {
         assert_eq!(
             render("value([outer({a,\nb}), second,\nthird])."),
-            "value([\n        outer({\n                a,\n                b\n        }), second,\n        third\n])."
+            "value([\n    outer({\n        a,\n        b\n    }), second,\n    third\n])."
         );
     }
 
@@ -983,7 +1008,15 @@ mod tests {
     fn multiline_brackets_apply_to_predicate_heads_and_clauses() {
         assert_eq!(
             render("head(a,\nb) :- body([one,\ntwo])."),
-            "head(\n    a,\n    b\n) :-\n    body([\n            one,\n            two\n    ])."
+            "head(\n    a,\n    b\n) :-\n    body([\n        one,\n        two\n    ])."
+        );
+    }
+
+    #[test]
+    fn multiline_descendant_does_not_make_outer_bracket_multiline() {
+        assert_eq!(
+            render("head(a,\nb) :- body(\n[one,\ntwo])."),
+            "head(\n    a,\n    b\n) :-\n    body(\n        [\n            one,\n            two\n        ]\n    )."
         );
     }
 
@@ -991,7 +1024,7 @@ mod tests {
     fn multiline_brackets_preserve_utf8_term_content() {
         assert_eq!(
             render("value([zażółć,\ngęślą])."),
-            "value([\n        zażółć,\n        gęślą\n])."
+            "value([\n    zażółć,\n    gęślą\n])."
         );
     }
 

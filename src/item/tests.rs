@@ -93,7 +93,7 @@ fn multiline_single_clause_predicate_stays_multiline() {
 
     assert_eq!(
         document.render(),
-        "value(X) :-\n    body([\n            one,\n            two\n    ])."
+        "value(X) :-\n    body([\n        one,\n        two\n    ])."
     );
 }
 
