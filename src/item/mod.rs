@@ -137,7 +137,10 @@ fn discover_groups<'source>(items: &[ItemRef<'source>], _state: &AppState) -> Ve
             index += 1;
             continue;
         }
-        let signature = item_signature(&items[index]).expect("predicate has signature");
+        let Some(signature) = item_signature(&items[index]) else {
+            index += 1;
+            continue;
+        };
         let mut members = vec![Arc::clone(&items[index])];
         let mut cursor = index + 1;
         let mut whitespace_lines = 0;
@@ -293,9 +296,14 @@ fn discover_void_spaces(source: &str) -> Vec<Item<'_>> {
 fn explore_predicate<'source>(raw: RawItem<'source>, _state: &AppState) -> Predicate<'source> {
     let significant = significant_top_level(raw.source);
     if contains_operator(&significant, b"-->") {
+        let operator_start = find_top_level_operator(raw.source, b"-->");
+        let clauses = operator_start.and_then(|_| split_predicate_clauses(raw, b"-->", false));
         Predicate::DCG(DCGPredicate {
             source: raw.source,
             span: raw.span,
+            head: operator_start.map_or(raw.source, |start| raw.source[..start].trim()),
+            tainted: clauses.is_none(),
+            clauses: clauses.unwrap_or_default(),
         })
     } else if contains_operator(&significant, b"==>") {
         let (head, clauses, tainted) = split_chr_predicate(raw, b"==>");
@@ -326,20 +334,30 @@ fn explore_predicate<'source>(raw: RawItem<'source>, _state: &AppState) -> Predi
             }))
         }
     } else {
-        let body_start = find_top_level_operator(raw.source, b":-");
-        let clauses = body_start.and_then(|_| split_regular_predicate(raw));
+        let operator = [":-", "=>"]
+            .into_iter()
+            .filter_map(|operator| {
+                find_top_level_operator(raw.source, operator.as_bytes())
+                    .map(|start| (start, operator))
+            })
+            .min_by_key(|(start, _)| *start);
+        let clauses = operator.and_then(|(_, operator)| split_regular_predicate(raw, operator));
         Predicate::Regular(RegularPredicate {
             source: raw.source,
             span: raw.span,
-            head: body_start.map_or(raw.source, |start| raw.source[..start].trim()),
+            head: operator.map_or(raw.source, |(start, _)| raw.source[..start].trim()),
+            operator: operator.map_or(":-", |(_, operator)| operator),
             tainted: clauses.is_none(),
             clauses: clauses.unwrap_or_default(),
         })
     }
 }
 
-fn split_regular_predicate(raw: RawItem<'_>) -> Option<Vec<ClauseRef<'_>>> {
-    split_predicate_clauses(raw, b":-", false)
+fn split_regular_predicate<'source>(
+    raw: RawItem<'source>,
+    operator: &str,
+) -> Option<Vec<ClauseRef<'source>>> {
+    split_predicate_clauses(raw, operator.as_bytes(), false)
 }
 
 fn split_chr_predicate<'source>(
@@ -504,8 +522,37 @@ fn make_clause<'source>(
     following: Option<ClauseOperator>,
 ) -> Option<ClauseRef<'source>> {
     let segment = &body[start..end];
-    let leading = segment.len() - segment.trim_start().len();
-    let length = segment.trim().len();
+    let bytes = segment.as_bytes();
+    let mut leading = 0;
+    loop {
+        while bytes
+            .get(leading)
+            .is_some_and(|byte| byte.is_ascii_whitespace())
+        {
+            leading += 1;
+        }
+        if bytes.get(leading) == Some(&b'%') {
+            while bytes.get(leading).is_some_and(|byte| *byte != b'\n') {
+                leading += 1;
+            }
+            continue;
+        }
+        if bytes.get(leading) == Some(&b'/') && bytes.get(leading + 1) == Some(&b'*') {
+            leading += 2;
+            while leading < bytes.len()
+                && !(bytes[leading] == b'*' && bytes.get(leading + 1) == Some(&b'/'))
+            {
+                leading += 1;
+            }
+            if leading == bytes.len() {
+                return None;
+            }
+            leading += 2;
+            continue;
+        }
+        break;
+    }
+    let length = segment[leading..].trim_end().len();
     let start = start + leading;
     let end = start + length;
     if start == end {
@@ -975,6 +1022,7 @@ fn find_inline_comments<'source>(
 ) -> Vec<Comment<'source>> {
     items
         .iter()
+        .filter(|item| !matches!(item.as_ref(), Item::Whitespace(_)))
         .flat_map(|item| {
             let span = item.span();
             let line_end = source[span.end..]
@@ -1128,7 +1176,7 @@ fn classify_broad(source: &str, options: ExploreOptions) -> BroadItem {
         BroadItem::Query
     } else if significant.starts_with(b":-") {
         BroadItem::Initialization
-    } else if [b":-".as_slice(), b"<=>", b"==>", b"-->"]
+    } else if [b":-".as_slice(), b"=>", b"<=>", b"==>", b"-->"]
         .iter()
         .any(|operator| contains_operator(&significant, operator))
     {
@@ -1185,9 +1233,9 @@ fn item_signature<'source>(item: &Item<'source>) -> Option<GroupSignature<'sourc
         })),
         Item::Predicate(_) => {
             let source = item.source();
-            let operator = [":-", "-->", "<=>", "==>"]
+            let operator = [":-", "=>", "-->", "<=>", "==>"]
                 .iter()
-                .filter_map(|operator| source.find(operator))
+                .filter_map(|operator| find_top_level_operator(source, operator.as_bytes()))
                 .min()?;
             term_signature(source[..operator].trim()).map(GroupSignature::Callable)
         }

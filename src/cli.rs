@@ -255,6 +255,27 @@ fn print_item(output: &mut impl Write, index: usize, item: &Item<'_>) -> Result<
             }
             Ok(())
         }
+        Item::Predicate(Predicate::DCG(predicate)) => {
+            writeln!(
+                output,
+                "  predicate.kind=dcg\n  predicate.tainted={}\n  predicate.clauses={}",
+                predicate.tainted,
+                predicate.clauses.len()
+            )
+            .map_err(|error| error.to_string())?;
+            for (index, clause) in predicate.clauses.iter().enumerate() {
+                writeln!(
+                    output,
+                    "    clause {}@{}..{}: {}",
+                    index + 1,
+                    clause.span.start,
+                    clause.span.end,
+                    clause.source
+                )
+                .map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        }
         Item::Predicate(Predicate::CHR(predicate)) => {
             let (kind, tainted, clauses) = match predicate {
                 CHRPredicate::OneSided(rule) => ("one-sided CHR", rule.tainted, &rule.clauses),

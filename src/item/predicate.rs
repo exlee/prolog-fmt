@@ -14,6 +14,7 @@ pub struct RegularPredicate<'source> {
     pub source: &'source str,
     pub span: Span,
     pub head: &'source str,
+    pub operator: &'source str,
     pub clauses: Vec<ClauseRef<'source>>,
     pub tainted: bool,
 }
@@ -22,6 +23,9 @@ pub struct RegularPredicate<'source> {
 pub struct DCGPredicate<'source> {
     pub source: &'source str,
     pub span: Span,
+    pub head: &'source str,
+    pub clauses: Vec<ClauseRef<'source>>,
+    pub tainted: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -84,7 +88,12 @@ impl RegularPredicate<'_> {
         if self.renders_inline() {
             buffer.push_code_block(
                 self.span.start_line,
-                &format!("{} :- {}.", self.head, self.clauses[0].render()),
+                &format!(
+                    "{} {} {}.",
+                    self.head,
+                    self.operator,
+                    self.clauses[0].render()
+                ),
             );
             return;
         }
@@ -94,7 +103,7 @@ impl RegularPredicate<'_> {
                 .as_ref()
                 .is_some_and(|disjunction| disjunction.inline_with_head)
         {
-            let prefix = format!("{} :- ", self.head);
+            let prefix = format!("{} {} ", self.head, self.operator);
             let mut composed = prefix.clone();
             for (index, line) in self.clauses[0].render().lines().enumerate() {
                 if index > 0 {
@@ -107,7 +116,10 @@ impl RegularPredicate<'_> {
             buffer.append_to_last_line(".");
             return;
         }
-        buffer.push_code_block(self.span.start_line, &format!("{} :-", self.head));
+        buffer.push_code_block(
+            self.span.start_line,
+            &format!("{} {}", self.head, self.operator),
+        );
         compose_clauses(buffer, &self.clauses);
         buffer.append_to_last_line(".");
     }
@@ -122,7 +134,23 @@ impl RegularPredicate<'_> {
 
 impl DCGPredicate<'_> {
     pub fn render(&self, buffer: &mut RenderBuffer) {
-        buffer.push_discovered_source(self.span.start_line, self.source);
+        if self.tainted {
+            buffer.push_discovered_source(self.span.start_line, self.source);
+            return;
+        }
+        if !self.head.contains('\n')
+            && self.clauses.len() == 1
+            && !self.clauses[0].render().contains('\n')
+        {
+            buffer.push_code_block(
+                self.span.start_line,
+                &format!("{} --> {}.", self.head, self.clauses[0].render()),
+            );
+            return;
+        }
+        buffer.push_code_block(self.span.start_line, &format!("{} -->", self.head));
+        compose_clauses(buffer, &self.clauses);
+        buffer.append_to_last_line(".");
     }
 }
 

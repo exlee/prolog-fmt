@@ -581,6 +581,7 @@ enum AssignmentOperator {
     Is,
     Colon,
     Equals,
+    HashEquals,
     Hyphen,
 }
 
@@ -590,6 +591,7 @@ impl AssignmentOperator {
             Self::Is => "is",
             Self::Colon => ":",
             Self::Equals => "=",
+            Self::HashEquals => "#=",
             Self::Hyphen => "-",
         }
     }
@@ -629,9 +631,8 @@ fn find_assignment(line: &str) -> Option<Assignment> {
         .chars()
         .take_while(|character| character.is_whitespace())
         .count();
-    let operator_text = operator.0.text();
     let left = line[..operator.1].trim_end().to_owned();
-    let remainder = line[operator.1 + operator_text.len()..].trim_start();
+    let remainder = line[operator.2..].trim_start();
     let trimmed_end = remainder.trim_end_matches(char::is_whitespace);
     let suffix_start = if trimmed_end.ends_with([',', '.', ';']) {
         trimmed_end.len() - 1
@@ -654,7 +655,7 @@ fn find_assignment(line: &str) -> Option<Assignment> {
     })
 }
 
-fn find_assignment_operator(line: &str) -> Option<(AssignmentOperator, usize)> {
+fn find_assignment_operator(line: &str) -> Option<(AssignmentOperator, usize, usize)> {
     let bytes = line.as_bytes();
     let mut quote = None;
     let mut index = 0;
@@ -681,24 +682,35 @@ fn find_assignment_operator(line: &str) -> Option<(AssignmentOperator, usize)> {
                     .get(index + 2)
                     .is_some_and(|byte| byte.is_ascii_whitespace()) =>
             {
-                return Some((AssignmentOperator::Is, index));
+                return Some((AssignmentOperator::Is, index, index + 2));
             }
             b':' if bytes.get(index + 1) != Some(&b'-') => {
-                return Some((AssignmentOperator::Colon, index));
+                return Some((AssignmentOperator::Colon, index, index + 1));
+            }
+            b'#' => {
+                let equals = bytes[index + 1..]
+                    .iter()
+                    .position(|byte| !byte.is_ascii_whitespace())
+                    .map(|offset| index + 1 + offset);
+                if let Some(equals) = equals
+                    && bytes[equals] == b'='
+                {
+                    return Some((AssignmentOperator::HashEquals, index, equals + 1));
+                }
             }
             b'=' if bytes
                 .get(index.wrapping_sub(1))
-                .is_none_or(|byte| !matches!(byte, b'<' | b'>' | b'=' | b'\\' | b':'))
+                .is_none_or(|byte| !matches!(byte, b'<' | b'>' | b'=' | b'\\' | b':' | b'#'))
                 && bytes
                     .get(index + 1)
                     .is_none_or(|byte| !matches!(byte, b'=' | b'<' | b'>' | b':')) =>
             {
-                return Some((AssignmentOperator::Equals, index));
+                return Some((AssignmentOperator::Equals, index, index + 1));
             }
-            b'-' if bytes.get(index + 1) != Some(&b'>')
+            b'-' if !matches!(bytes.get(index + 1), Some(b'-' | b'>'))
                 && bytes.get(index.wrapping_sub(1)) != Some(&b':') =>
             {
-                return Some((AssignmentOperator::Hyphen, index));
+                return Some((AssignmentOperator::Hyphen, index, index + 1));
             }
             _ => {}
         }
@@ -1295,6 +1307,14 @@ mod tests {
             "values :-\n    A       = 123,\n    B       =   2,\n    C       =   3,\n\n% Hi there!\n\n    D       =   4,\n    Evening =   5,\n    Four    =   6."
         );
         assert_eq!(render(&once), once);
+    }
+
+    #[test]
+    fn aligns_hash_equals_as_one_operator() {
+        assert_eq!(
+            render("houses :- England #= Red,\nSpain #= Dog,\nUkraine #= Tea."),
+            "houses :-\n    England #= Red,\n    Spain   #= Dog,\n    Ukraine #= Tea."
+        );
     }
 
     #[test]

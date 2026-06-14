@@ -169,30 +169,7 @@ fn void_space_belongs_to_compacted_clause(item: &ItemRef<'_>, entries: &[Entry<'
 }
 
 fn inline_alignment_span(item: &ItemRef<'_>) -> Span {
-    let clauses = match item.as_ref() {
-        Item::Predicate(Predicate::Regular(predicate)) => Some(&predicate.clauses),
-        Item::Predicate(Predicate::CHR(CHRPredicate::OneSided(predicate))) => {
-            Some(&predicate.clauses)
-        }
-        Item::Predicate(Predicate::CHR(CHRPredicate::Simplification(predicate))) => {
-            Some(&predicate.clauses)
-        }
-        Item::Predicate(Predicate::CHR(CHRPredicate::Simpagation(predicate))) => {
-            Some(&predicate.clauses)
-        }
-        _ => None,
-    };
-    clauses
-        .and_then(|clauses| Some((clauses.first()?, clauses.last()?)))
-        .map_or_else(
-            || item.span(),
-            |(first, last)| Span {
-                start: first.span.start,
-                end: last.span.end,
-                start_line: first.span.start_line,
-                end_line: last.span.end_line,
-            },
-        )
+    item.span()
 }
 
 fn schedule_predicate_alignments(entries: &[Entry<'_>], buffer: &mut RenderBuffer) {

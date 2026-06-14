@@ -260,7 +260,7 @@ fn trailing_inline_comments_do_not_split_fact_group() {
 #[test]
 fn refines_predicates_recursively() {
     let document = explore_document(
-        "regular(X) :- value(X).\nsentence --> noun.\nkept(X) ==> body(X).\nremove(X) <=> body(X).\nnegated(X) <=> \\+ body(X).\nkeep(X) \\ remove(X) <=> body(X).",
+        "regular(X) :- value(X).\nsingle(X) => value(X).\nsentence --> noun.\nkept(X) ==> body(X).\nremove(X) <=> body(X).\nnegated(X) <=> \\+ body(X).\nkeep(X) \\ remove(X) <=> body(X).",
     );
     let items: Vec<_> = document
         .entries
@@ -274,6 +274,7 @@ fn refines_predicates_recursively() {
     assert_eq!(
         items,
         [
+            "regular predicate",
             "regular predicate",
             "DCG predicate",
             "one-sided CHR rule",
@@ -654,9 +655,14 @@ fn multi_percent_comment_markers_remain_intact() {
 
 #[test]
 fn percent_bang_comment_marker_remains_intact() {
-    let document = explore_document("%! predicate(+Input) is det.");
+    let document = explore_document(
+        "%! predicate(+Input) is det.\n%?- predicate(X).\n%@ true.\nfact. %@ result",
+    );
 
-    assert_eq!(document.render(), "%! predicate(+Input) is det.");
+    assert_eq!(
+        document.render(),
+        "%! predicate(+Input) is det.\n%?- predicate(X).\n%@ true.\n\nfact. %@ result"
+    );
 }
 
 #[test]

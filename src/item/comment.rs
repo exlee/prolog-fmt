@@ -167,7 +167,10 @@ fn normalize_comment_spacing(source: &str) -> String {
     let Some(marker) = source.find('%') else {
         return source.to_owned();
     };
-    if source[marker + 1..].starts_with(['%', '!']) {
+    if matches!(
+        source.as_bytes().get(marker + 1),
+        Some(b'%' | b'!' | b'@' | b'?')
+    ) {
         return source.to_owned();
     }
     let content = marker + 1;
