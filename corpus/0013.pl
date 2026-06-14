@@ -10,6 +10,24 @@ head(
     b
 ) :-
     body([
+        one,
+        two
+    ]).
+% |||
+% similar example to show nesting of brackets
+% <<<
+head(a,
+b) :- body(
+[one,
+two]).
+% >>>
+head(
+    a,
+    b
+) :-
+    body(
+        [
             one,
             two
-    ]).
+        ]
+    ).

@@ -6,6 +6,10 @@ value(X) :- first(X), % inline
  second(X).
 % >>>
 value(X) :-
-    first(X), % inline
-  % line
+    first(X),  % inline
+    % line
     second(X).
+% |||
+% Explanation:
+% "inline" comment should be at column "max predicate width + 2"
+% "line" comment should be aligned with previous indent column

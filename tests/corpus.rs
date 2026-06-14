@@ -25,38 +25,41 @@ fn formatter_matches_corpus() {
             .and_then(|name| name.to_str())
             .expect("UTF-8 corpus fixture name");
         let source = fs::read_to_string(&fixture_path).expect("read corpus fixture");
-        let (input, expected) = match parse_fixture(&fixture_path, &source) {
-            Ok(sections) => sections,
+        let cases = match parse_fixture(&fixture_path, &source) {
+            Ok(cases) => cases,
             Err(error) => {
                 failures.push(error);
                 continue;
             }
         };
 
-        let mut child = Command::new(env!("CARGO_BIN_EXE_prolog-fmt"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("run prolog-fmt");
-        child
-            .stdin
-            .take()
-            .expect("formatter stdin")
-            .write_all(input.as_bytes())
-            .expect("write formatter stdin");
-        let result = child.wait_with_output().expect("wait for prolog-fmt");
-        if !result.status.success() {
-            failures.push(format!(
-                "{fixture}: formatter failed:\n{}",
-                String::from_utf8_lossy(&result.stderr)
-            ));
-        } else if result.stdout != expected.as_bytes() {
-            failures.push(format!(
-                "{fixture}: output mismatch\n--- expected\n{}\n+++ actual\n{}",
-                expected,
-                String::from_utf8_lossy(&result.stdout),
-            ));
+        for (index, (input, expected)) in cases.into_iter().enumerate() {
+            let case = index + 1;
+            let mut child = Command::new(env!("CARGO_BIN_EXE_prolog-fmt"))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("run prolog-fmt");
+            child
+                .stdin
+                .take()
+                .expect("formatter stdin")
+                .write_all(input.as_bytes())
+                .expect("write formatter stdin");
+            let result = child.wait_with_output().expect("wait for prolog-fmt");
+            if !result.status.success() {
+                failures.push(format!(
+                    "{fixture} case {case}: formatter failed:\n{}",
+                    String::from_utf8_lossy(&result.stderr)
+                ));
+            } else if result.stdout != expected.as_bytes() {
+                failures.push(format!(
+                    "{fixture} case {case}: output mismatch\n--- expected\n{}\n+++ actual\n{}",
+                    expected,
+                    String::from_utf8_lossy(&result.stdout),
+                ));
+            }
         }
     }
 
@@ -70,25 +73,55 @@ fn formatter_matches_corpus() {
 fn parse_fixture<'source>(
     path: &Path,
     source: &'source str,
-) -> Result<(&'source str, &'source str), String> {
-    let input_marker = marker_end(source, "% <<<")
-        .ok_or_else(|| format!("{}: missing `% <<<` marker", path.display()))?;
-    let output_marker = marker_range(source, "% >>>")
-        .ok_or_else(|| format!("{}: missing `% >>>` marker", path.display()))?;
-    if output_marker.start < input_marker {
-        return Err(format!("{}: `% >>>` precedes `% <<<`", path.display()));
+) -> Result<Vec<(&'source str, &'source str)>, String> {
+    let mut cases = Vec::new();
+    let mut cursor = 0;
+    while let Some(input_marker) = marker_range(&source[cursor..], "% <<<") {
+        let input_start = cursor + input_marker.end;
+        let output_marker = marker_range(&source[input_start..], "% >>>").ok_or_else(|| {
+            format!(
+                "{} case {}: missing `% >>>` marker",
+                path.display(),
+                cases.len() + 1
+            )
+        })?;
+        let next_input = marker_range(&source[input_start..], "% <<<");
+        if next_input.is_some_and(|marker| marker.start < output_marker.start) {
+            return Err(format!(
+                "{} case {}: next `% <<<` precedes `% >>>`",
+                path.display(),
+                cases.len() + 1
+            ));
+        }
+        let output_start = input_start + output_marker.end;
+        let separator = marker_range(&source[output_start..], "% |||");
+        let next_input = marker_range(&source[output_start..], "% <<<");
+        let output_end = match (&separator, &next_input) {
+            (Some(separator), Some(next_input)) => {
+                output_start + separator.start.min(next_input.start)
+            }
+            (Some(separator), None) => output_start + separator.start,
+            (None, Some(next_input)) => output_start + next_input.start,
+            (None, None) => source.len(),
+        };
+        cases.push((
+            &source[input_start..input_start + output_marker.start],
+            &source[output_start..output_end],
+        ));
+
+        cursor = match (separator, next_input) {
+            (Some(separator), Some(next_input)) if separator.start < next_input.start => {
+                output_start + separator.end
+            }
+            (_, Some(next_input)) => output_start + next_input.start,
+            (Some(separator), None) => output_start + separator.end,
+            (None, None) => source.len(),
+        };
     }
-    let expected_end = marker_range(&source[output_marker.end..], "% |||")
-        .map_or(source.len(), |marker| output_marker.end + marker.start);
-
-    Ok((
-        &source[input_marker..output_marker.start],
-        &source[output_marker.end..expected_end],
-    ))
-}
-
-fn marker_end(source: &str, marker: &str) -> Option<usize> {
-    marker_range(source, marker).map(|range| range.end)
+    if cases.is_empty() {
+        return Err(format!("{}: missing `% <<<` marker", path.display()));
+    }
+    Ok(cases)
 }
 
 fn marker_range(source: &str, marker: &str) -> Option<std::ops::Range<usize>> {
@@ -110,10 +143,45 @@ fn fixture_parser_ignores_preamble_and_optional_trailer() {
 
     assert_eq!(
         parse_fixture(path, with_trailer).unwrap(),
-        ("input.\n", "output.\n")
+        vec![("input.\n", "output.\n")]
     );
     assert_eq!(
         parse_fixture(path, without_trailer).unwrap(),
-        ("input.\n", "output.\n")
+        vec![("input.\n", "output.\n")]
     );
+}
+
+#[test]
+fn fixture_parser_supports_multiple_cases_with_or_without_separators() {
+    let path = Path::new("example.pl");
+    let with_separator = "\
+% notes
+% <<<
+input one.
+% >>>
+output one.
+% |||
+% notes for the next case
+% <<<
+input two.
+% >>>
+output two.
+";
+    let without_separator = "\
+% <<<
+input one.
+% >>>
+output one.
+% <<<
+input two.
+% >>>
+output two.
+";
+    let expected = vec![
+        ("input one.\n", "output one.\n"),
+        ("input two.\n", "output two.\n"),
+    ];
+
+    assert_eq!(parse_fixture(path, with_separator).unwrap(), expected);
+    assert_eq!(parse_fixture(path, without_separator).unwrap(), expected);
 }
