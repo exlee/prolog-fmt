@@ -2,6 +2,7 @@
 
 require "open3"
 require "tempfile"
+require 'shellwords'
 
 ROOT = File.expand_path("..", __dir__)
 FORMATTER = File.join(ROOT, "target", "debug", "prolog-fmt")
@@ -38,7 +39,7 @@ ARGV.each do |path|
     output.flush
     puts "\n=== #{path} ==="
     $stdout.flush
-    unless system(DIFF, path, output.path)
+    unless system(*DIFF.shellsplit, path, output.path)
       warn "diff.rb: #{DIFF} failed for #{path}"
       failed = true
     end
