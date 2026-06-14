@@ -500,6 +500,17 @@ fn standalone_line_comment_keeps_placement() {
 }
 
 #[test]
+fn top_level_comments_have_one_blank_line_between_code() {
+    let document =
+        explore_document("before :- one, two.\n% heading\nafter :-\n    three,\n    four.");
+
+    assert_eq!(
+        document.render(),
+        "before :-\n    one,\n    two.\n\n% heading\n\nafter :-\n    three,\n    four."
+    );
+}
+
+#[test]
 fn inline_comment_ensures_space_after_marker() {
     let document = explore_document("fact. %explanation");
 

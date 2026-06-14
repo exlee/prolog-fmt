@@ -257,8 +257,10 @@ fn apply_document_spacing(
 }
 
 fn spacing_between(previous: &Entry<'_>, next: &Entry<'_>, entries: &[Entry<'_>]) -> Option<usize> {
-    if matches!(previous, Entry::Comment(comment) if matches!(comment.as_ref(), Comment::Block(_)))
-    {
+    if matches!(
+        (previous, next),
+        (Entry::Comment(_), Entry::Item(_)) | (Entry::Item(_), Entry::Comment(_))
+    ) {
         return Some(1);
     }
     match (previous, next) {
