@@ -37,7 +37,7 @@ ARGV.each do |path|
     output.write(formatted)
     output.flush
     puts "\n=== #{path} ==="
-    STDOUT.flush
+    $stdout.flush
     unless system(DIFF, path, output.path)
       warn "diff.rb: #{DIFF} failed for #{path}"
       failed = true

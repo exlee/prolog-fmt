@@ -14,6 +14,7 @@ pub struct RenderBuffer {
 struct RenderedLine {
     source_line: usize,
     text: String,
+    code: bool,
 }
 
 #[derive(Debug)]
@@ -116,7 +117,7 @@ impl RenderBuffer {
     }
 
     pub fn push_void(&mut self, source_line: usize) {
-        self.insert_line(source_line, String::new());
+        self.insert_non_code_line(source_line, String::new());
     }
 
     pub fn push_discovered_source(&mut self, source_line: usize, source: &str) {
@@ -134,7 +135,7 @@ impl RenderBuffer {
 
     pub fn push_block(&mut self, source_line: usize, text: impl AsRef<str>) {
         for (offset, line) in text.as_ref().lines().enumerate() {
-            self.insert_line(source_line + offset, line.to_owned());
+            self.insert_non_code_line(source_line + offset, line.to_owned());
         }
     }
 
@@ -302,10 +303,25 @@ impl RenderBuffer {
     }
 
     fn insert_line(&mut self, source_line: usize, text: String) {
+        self.insert_rendered_line(source_line, text, true);
+    }
+
+    fn insert_non_code_line(&mut self, source_line: usize, text: String) {
+        self.insert_rendered_line(source_line, text, false);
+    }
+
+    fn insert_rendered_line(&mut self, source_line: usize, text: String, code: bool) {
         let index = self
             .lines
             .partition_point(|line| line.source_line <= source_line);
-        self.lines.insert(index, RenderedLine { source_line, text });
+        self.lines.insert(
+            index,
+            RenderedLine {
+                source_line,
+                text,
+                code,
+            },
+        );
     }
 
     fn flush_vertical_windows(&mut self, eof: bool) {
@@ -380,6 +396,7 @@ impl RenderBuffer {
                     RenderedLine {
                         source_line: member.source_line,
                         text: format!("{}{}", " ".repeat(comment_column), member.text),
+                        code: false,
                     },
                 );
             }
@@ -422,6 +439,7 @@ impl RenderBuffer {
                     RenderedLine {
                         source_line: boundary.before_line,
                         text: String::new(),
+                        code: false,
                     },
                 );
             }
@@ -442,6 +460,9 @@ impl RenderBuffer {
     fn align_assignments(&mut self) {
         let mut windows: Vec<AssignmentWindow> = Vec::new();
         for (line_index, line) in self.lines.iter().enumerate() {
+            if !line.code {
+                continue;
+            }
             let Some(assignment) = find_assignment(&line.text) else {
                 continue;
             };
@@ -1268,6 +1289,20 @@ mod tests {
             "values :-\n    A       = 123,\n    B       =   2,\n    C       =   3,\n\n% Hi there!\n\n    D       =   4,\n    Evening =   5,\n    Four    =   6."
         );
         assert_eq!(render(&once), once);
+    }
+
+    #[test]
+    fn assignment_alignment_does_not_modify_comment_prose() {
+        assert_eq!(
+            render(
+                "%! predicate(+Input) is det.\n%\n% This is documentation.\n% The stream is closed."
+            ),
+            "%! predicate(+Input) is det.\n%\n% This is documentation.\n% The stream is closed."
+        );
+        assert_eq!(
+            render("/* This is documentation.\n   The stream is closed. */"),
+            "/* This is documentation.\n   The stream is closed. */"
+        );
     }
 
     #[test]

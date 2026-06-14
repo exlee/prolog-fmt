@@ -528,6 +528,13 @@ fn multi_percent_comment_markers_remain_intact() {
 }
 
 #[test]
+fn percent_bang_comment_marker_remains_intact() {
+    let document = explore_document("%! predicate(+Input) is det.");
+
+    assert_eq!(document.render(), "%! predicate(+Input) is det.");
+}
+
+#[test]
 fn primitive_comments_render_without_contextual_placement() {
     let document = explore_document("  %line\nfact. %inline");
     let comments: Vec<_> = document

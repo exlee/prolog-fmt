@@ -9,4 +9,3 @@
 %
 %   Generate a boundary.  This should check all input sources whether
 %   the boundary is enclosed.
-
