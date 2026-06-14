@@ -319,7 +319,7 @@ impl RenderBuffer {
             let Some(drawing) = characters.next() else {
                 continue;
             };
-            if drawing == '%'
+            if matches!(drawing, '%' | '/' | '|' | ':' | '.')
                 || drawing.is_alphanumeric()
                 || !characters.all(|other| other == drawing)
             {

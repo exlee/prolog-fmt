@@ -130,7 +130,9 @@ pub(super) fn render_comment_block(comments: impl IntoIterator<Item = String>) -
         let Some(drawing) = characters.next() else {
             continue;
         };
-        if drawing == '%' || drawing.is_alphanumeric() || !characters.all(|other| other == drawing)
+        if is_excluded_drawing_character(drawing)
+            || drawing.is_alphanumeric()
+            || !characters.all(|other| other == drawing)
         {
             continue;
         }
@@ -143,6 +145,10 @@ pub(super) fn render_comment_block(comments: impl IntoIterator<Item = String>) -
         );
     }
     comments
+}
+
+fn is_excluded_drawing_character(character: char) -> bool {
+    matches!(character, '%' | '/' | '|' | ':' | '.')
 }
 
 impl InlineComment<'_> {

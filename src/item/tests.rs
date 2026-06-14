@@ -428,12 +428,12 @@ fn block_comment_renders_members_and_moves_indented_markers() {
 #[test]
 fn comment_blocks_expand_drawing_markers_to_the_longest_line() {
     let document = explore_document(
-        "% =\n% Hello !!!\n% =\n\n% % %\n% Hello !!!\n% % %\n\n% |\n% Hello !!!\n% |",
+        "% =\n% Hello !!!\n% =\n\n% % %\n% Hello !!!\n% % %\n\n% |\n% Hello !!!\n% |\n\n% Long text\n% /\n% :\n% .",
     );
 
     assert_eq!(
         document.render(),
-        "% =========\n% Hello !!!\n% =========\n\n% % %\n% Hello !!!\n% % %\n\n% |||||||||\n% Hello !!!\n% |||||||||"
+        "% =========\n% Hello !!!\n% =========\n\n% % %\n% Hello !!!\n% % %\n\n% |\n% Hello !!!\n% |\n\n% Long text\n% /\n% :\n% ."
     );
 }
 
