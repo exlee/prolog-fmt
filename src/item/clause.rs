@@ -20,6 +20,7 @@ pub struct ConditionalClause<'source> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct DisjunctionClause {
     pub rendered: String,
+    pub inline_with_head: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

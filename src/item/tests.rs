@@ -259,6 +259,32 @@ fn multiline_disjunction_is_one_clause_and_aligns_from_user_breaks() {
 }
 
 #[test]
+fn multiline_disjunction_after_semicolon_stays_inline_with_predicate_head() {
+    let document = explore_document("test2 :- a ;\n         b ; c ; d ; e, f, g.");
+
+    assert_eq!(
+        document.render(),
+        "test2 :- a\n         ; b\n         ; c\n         ; d\n         ; e, f, g."
+    );
+    let Entry::Item(item) = &document.entries[0] else {
+        panic!("expected item")
+    };
+    let Item::Predicate(Predicate::Regular(predicate)) = item.as_ref() else {
+        panic!("expected regular predicate")
+    };
+    assert_eq!(predicate.clauses.len(), 1);
+    assert!(
+        predicate.clauses[0]
+            .disjunction
+            .as_ref()
+            .expect("disjunction clause")
+            .inline_with_head
+    );
+    let rendered = document.render();
+    assert_eq!(explore_document(&rendered).render(), rendered);
+}
+
+#[test]
 fn splits_and_formats_chr_rules_with_vertical_pipe() {
     assert_eq!(
             explore_document(

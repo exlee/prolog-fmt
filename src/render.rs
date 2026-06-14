@@ -89,6 +89,10 @@ impl RenderBuffer {
         self.push_indented_code(source_line, source, 0, false);
     }
 
+    pub fn push_aligned_code_block(&mut self, source_line: usize, source: &str) {
+        self.push_indented_code(source_line, source, 0, true);
+    }
+
     pub fn push_block(&mut self, source_line: usize, text: impl AsRef<str>) {
         for (offset, line) in text.as_ref().lines().enumerate() {
             self.insert_line(source_line + offset, line.to_owned());

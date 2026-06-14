@@ -518,12 +518,30 @@ fn make_multiline_disjunction_clause<'source>(
     if !separators
         .iter()
         .filter(|(_, separator)| *separator == b';')
-        .any(|(index, _)| body[..*index].trim_end_matches([' ', '\t']).ends_with('\n'))
+        .any(|(index, _)| {
+            body[..*index].trim_end_matches([' ', '\t']).ends_with('\n')
+                || body[*index + 1..]
+                    .trim_start_matches([' ', '\t'])
+                    .starts_with('\n')
+        })
     {
         return None;
     }
 
     let first_semicolon_index = separators[first_semicolon].0;
+    let first_content = body.len() - body.trim_start().len();
+    let column_at = |index: usize| {
+        raw.source[..body_start + index]
+            .rsplit_once('\n')
+            .map_or(body_start + index, |(_, line)| line.chars().count())
+    };
+    let inline_with_head = body[first_semicolon_index + 1..]
+        .trim_start_matches([' ', '\t'])
+        .starts_with('\n')
+        || (body[..first_semicolon_index]
+            .trim_end_matches([' ', '\t'])
+            .ends_with('\n')
+            && column_at(first_content) == column_at(first_semicolon_index));
     let prefix = body[..first_semicolon_index].trim();
     let alignment = prefix
         .rfind(',')
@@ -560,24 +578,29 @@ fn make_multiline_disjunction_clause<'source>(
 
     if let Some(tail_start) = tail_start {
         let tail = &body[tail_start + 1..];
-        let mut row = String::new();
-        for segment in tail.split_inclusive(',') {
-            let starts_new_row = segment.trim_start_matches([' ', '\t']).starts_with('\n');
-            if starts_new_row && !row.is_empty() {
+        if inline_with_head && !tail.contains('\n') {
+            rendered.push(' ');
+            rendered.push_str(tail.trim());
+        } else {
+            let mut row = String::new();
+            for segment in tail.split_inclusive(',') {
+                let starts_new_row = segment.trim_start_matches([' ', '\t']).starts_with('\n');
+                if starts_new_row && !row.is_empty() {
+                    rendered.push('\n');
+                    rendered.push_str(&" ".repeat(alignment));
+                    rendered.push_str(row.trim());
+                    row.clear();
+                }
+                if !row.is_empty() {
+                    row.push(' ');
+                }
+                row.push_str(segment.trim());
+            }
+            if !row.is_empty() {
                 rendered.push('\n');
                 rendered.push_str(&" ".repeat(alignment));
                 rendered.push_str(row.trim());
-                row.clear();
             }
-            if !row.is_empty() {
-                row.push(' ');
-            }
-            row.push_str(segment.trim());
-        }
-        if !row.is_empty() {
-            rendered.push('\n');
-            rendered.push_str(&" ".repeat(alignment));
-            rendered.push_str(row.trim());
         }
     }
 
@@ -587,7 +610,10 @@ fn make_multiline_disjunction_clause<'source>(
         source,
         following: None,
         conditional: None,
-        disjunction: Some(DisjunctionClause { rendered }),
+        disjunction: Some(DisjunctionClause {
+            rendered,
+            inline_with_head,
+        }),
         span: Span {
             start: raw.span.start + body_start + source_start,
             end: raw.span.start + body_start + source_start + source.len(),

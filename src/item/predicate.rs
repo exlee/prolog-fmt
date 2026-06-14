@@ -88,6 +88,25 @@ impl RegularPredicate<'_> {
             );
             return;
         }
+        if self.clauses.len() == 1
+            && self.clauses[0]
+                .disjunction
+                .as_ref()
+                .is_some_and(|disjunction| disjunction.inline_with_head)
+        {
+            let prefix = format!("{} :- ", self.head);
+            let mut composed = prefix.clone();
+            for (index, line) in self.clauses[0].render().lines().enumerate() {
+                if index > 0 {
+                    composed.push('\n');
+                    composed.push_str(&" ".repeat(prefix.chars().count()));
+                }
+                composed.push_str(line);
+            }
+            buffer.push_aligned_code_block(self.span.start_line, &composed);
+            buffer.append_to_last_line(".");
+            return;
+        }
         buffer.push_code_block(self.span.start_line, &format!("{} :-", self.head));
         compose_clauses(buffer, &self.clauses);
         buffer.append_to_last_line(".");
