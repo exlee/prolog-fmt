@@ -171,14 +171,16 @@ impl RenderBuffer {
         let mut quote = None;
         let mut block_comment = false;
         let mut formatted_offset = 0;
-        for (offset, line) in formatted.lines().enumerate() {
+        for (offset, raw_line) in formatted.lines().enumerate() {
             let alignment = if preserve_alignment {
-                line.len() - line.trim_start().len()
+                raw_line.len() - raw_line.trim_start().len()
             } else {
                 0
             };
-            let line = line.trim();
+            let leading_whitespace = raw_line.len() - raw_line.trim_start().len();
+            let line = raw_line.trim();
             if line.is_empty() {
+                formatted_offset += raw_line.len() + 1;
                 continue;
             }
             let leading_closers = if quote.is_some() || block_comment {
@@ -215,13 +217,13 @@ impl RenderBuffer {
             );
             scan_delimiters(
                 &formatted,
-                formatted_offset,
+                formatted_offset + leading_whitespace,
                 line,
                 &mut delimiters,
                 &mut quote,
                 &mut block_comment,
             );
-            formatted_offset += line.len() + 1;
+            formatted_offset += raw_line.len() + 1;
         }
     }
 
@@ -751,7 +753,7 @@ fn format_multiline_brackets(source: &str) -> String {
                 } else {
                     output.push_str(&formatted_inner);
                 }
-                output.push(matching_close(byte) as char);
+                output.push(matching_close(byte).expect("matched opening bracket") as char);
                 index = close + 1;
             }
             _ => {
@@ -899,7 +901,9 @@ fn scan_top_level<T>(source: &str, mut visit: impl FnMut(usize, u8) -> Option<T>
 
 fn matching_bracket(source: &str, opening: usize) -> Option<usize> {
     let bytes = source.as_bytes();
-    let mut nesting = vec![bytes[opening]];
+    let opening_byte = *bytes.get(opening)?;
+    matching_close(opening_byte)?;
+    let mut nesting = vec![opening_byte];
     let mut quote = None;
     let mut index = opening + 1;
     while index < bytes.len() {
@@ -916,7 +920,7 @@ fn matching_bracket(source: &str, opening: usize) -> Option<usize> {
             match byte {
                 b'\'' | b'"' | b'`' => quote = Some(byte),
                 b'(' | b'[' | b'{' => nesting.push(byte),
-                b')' | b']' | b'}' if matching_close(*nesting.last()?) == byte => {
+                b')' | b']' | b'}' if matching_close(*nesting.last()?) == Some(byte) => {
                     nesting.pop();
                     if nesting.is_empty() {
                         return Some(index);
@@ -930,12 +934,12 @@ fn matching_bracket(source: &str, opening: usize) -> Option<usize> {
     None
 }
 
-fn matching_close(opening: u8) -> u8 {
+fn matching_close(opening: u8) -> Option<u8> {
     match opening {
-        b'(' => b')',
-        b'[' => b']',
-        b'{' => b'}',
-        _ => unreachable!("known opening bracket"),
+        b'(' => Some(b')'),
+        b'[' => Some(b']'),
+        b'{' => Some(b'}'),
+        _ => None,
     }
 }
 
@@ -1213,6 +1217,22 @@ mod tests {
             render("head(a,\nb) :- body([one,\ntwo])."),
             "head(\n    a,\n    b\n) :-\n    body([\n        one,\n        two\n    ])."
         );
+    }
+
+    #[test]
+    fn deeply_indented_multiline_conditionals_do_not_skew_bracket_offsets() {
+        let source = "request_response(Stream) :-
+        (   get_line_to_chars(Stream, Chars, []),
+            phrase((\"GET /\",seq(Path),\" \",...), Chars) ->
+            (   dif(Path, \"\"),
+                path_file(Path, File) ->
+                phrase(http_header(File), Response, File)
+            ;   see_other_chars(Path, Response)
+            )
+        ;   true
+        ).";
+
+        assert!(render(source).contains("request_response(Stream) :-"));
     }
 
     #[test]
