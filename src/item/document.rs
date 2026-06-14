@@ -80,7 +80,10 @@ impl Document<'_> {
             .flat_map(|block| block.comments.iter().map(|comment| comment.span.start))
             .collect();
         let mut entries: Vec<_> = self.entries.iter().filter(|entry| match entry {
-            Entry::Item(_) => true,
+            Entry::Item(item) => {
+                !matches!(item.as_ref(), Item::Whitespace(_))
+                    || !void_space_belongs_to_compacted_clause(item, &self.entries)
+            }
             Entry::Comment(comment) => matches!(comment.as_ref(), Comment::Block(_))
                 || matches!(comment.as_ref(), Comment::Line(line) if !block_members.contains(&line.span.start)),
             Entry::Group(_) => false,
@@ -143,6 +146,26 @@ impl Document<'_> {
         }
         buffer.finish()
     }
+}
+
+fn void_space_belongs_to_compacted_clause(item: &ItemRef<'_>, entries: &[Entry<'_>]) -> bool {
+    let Item::Whitespace(Whitespace::VoidSpace(space)) = item.as_ref() else {
+        return false;
+    };
+    entries.iter().any(|entry| match entry {
+        Entry::Item(item) => match item.as_ref() {
+            Item::Predicate(Predicate::Regular(predicate)) => {
+                predicate.clauses.iter().any(|clause| {
+                    clause.conditional.is_none()
+                        && find_top_level_operator(clause.source, b":-").is_some()
+                        && clause.span.start_line <= space.span.start_line
+                        && space.span.end_line <= clause.span.end_line
+                })
+            }
+            _ => false,
+        },
+        _ => false,
+    })
 }
 
 fn inline_alignment_span(item: &ItemRef<'_>) -> Span {

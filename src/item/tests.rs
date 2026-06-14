@@ -156,6 +156,25 @@ fn missing_terminator_compacts_top_level_clause_whitespace() {
 }
 
 #[test]
+fn missing_terminator_does_not_restore_compacted_void_space() {
+    let document = explore_document(
+        "first :-
+    one,
+    second
+
+:- alpha, beta.",
+    );
+
+    assert_eq!(
+        document.render(),
+        "first :-
+    one,
+    second :- alpha,
+    beta."
+    );
+}
+
+#[test]
 fn groups_continuous_initialization_items() {
     let document = explore_document(
         ":- use_module(a).\n:- use_module(b).\n\n:- initialization(main).\n:- setting(value).",
