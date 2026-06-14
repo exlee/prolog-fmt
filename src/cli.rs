@@ -55,12 +55,9 @@ async fn run() -> Result<(), String> {
     }
 
     let options = ExploreOptions { swi: args.swi };
-    let formatted = tokio::task::spawn_blocking(move || {
-        let document = explore_document_with_options(&source, options, &state);
-        document.render()
-    })
-    .await
-    .map_err(|error| format!("formatting task failed: {error}"))?;
+    let formatted = tokio::task::spawn_blocking(move || format_file(&source, options, &state))
+        .await
+        .map_err(|error| format!("formatting task failed: {error}"))?;
 
     if args.write {
         let path = args
@@ -76,6 +73,15 @@ async fn run() -> Result<(), String> {
     }
 
     Ok(())
+}
+
+fn format_file(source: &str, options: ExploreOptions, state: &AppState) -> String {
+    let document = explore_document_with_options(source, options, state);
+    let mut formatted = document.render();
+    if !formatted.ends_with('\n') {
+        formatted.push('\n');
+    }
+    formatted
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -392,5 +398,17 @@ mod tests {
         assert!(debug.starts_with("items: 2\n"));
         assert!(!debug.contains("entry "));
         assert!(debug.contains("\ncomments: 3\n"));
+    }
+
+    #[test]
+    fn formatted_file_ends_with_newline() {
+        let formatted = format_file(
+            "test2 :- a ;\n         b ; c ; d ; e, f, g.",
+            ExploreOptions::default(),
+            &AppState::default(),
+        );
+
+        assert!(formatted.ends_with(".\n"));
+        assert!(!formatted.ends_with(".\n\n"));
     }
 }
