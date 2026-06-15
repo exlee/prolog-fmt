@@ -33,6 +33,36 @@ fn builds_document_entries_and_groups_without_comments_affecting_structure() {
 }
 
 #[test]
+fn discovers_hashbang_on_first_three_lines_as_unformatted_item() {
+    let source = "\n#!/usr/bin/env  swipl --on-error=halt  \n\n:- initialization(main, main).";
+    let document = explore_document(source);
+    let items: Vec<_> = document
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Item(item) if !matches!(item.as_ref(), Item::Whitespace(_)) => Some(item),
+            _ => None,
+        })
+        .collect();
+
+    let Item::Hashbang(hashbang) = items[0].as_ref() else {
+        panic!("expected hashbang")
+    };
+    assert_eq!(hashbang.source, "#!/usr/bin/env  swipl --on-error=halt  ");
+    assert_eq!(hashbang.span.start_line, 2);
+    assert!(matches!(items[1].as_ref(), Item::Initialization(_)));
+}
+
+#[test]
+fn does_not_discover_hashbang_after_line_three() {
+    let document = explore_document("\n\n\n#!/usr/bin/env swipl\n:- initialization(main, main).");
+
+    assert!(document.entries.iter().all(
+        |entry| !matches!(entry, Entry::Item(item) if matches!(item.as_ref(), Item::Hashbang(_)))
+    ));
+}
+
+#[test]
 fn group_always_contains_at_least_two_items() {
     let document = explore_document("person(alice).\nother(bob).");
 
@@ -592,7 +622,7 @@ fn block_comment_renders_members_and_moves_indented_markers() {
 
     assert_eq!(
         document.render(),
-        "% portray(s(S,L,V,H)) :- \n%   format(\"Step: ~d\", [S])."
+        "% portray(s(S,L,V,H)) :- \n% format(\"Step: ~d\", [S])."
     );
 }
 
@@ -649,7 +679,7 @@ fn multi_percent_comment_markers_remain_intact() {
 
     assert_eq!(
         document.render(),
-        "%%heading\n%  %%details\n\nfact. %%inline"
+        "%%heading\n% %%details\n\nfact. %%inline"
     );
 }
 

@@ -227,6 +227,7 @@ fn print_item(output: &mut impl Write, index: usize, item: &Item<'_>) -> Result<
     )
     .map_err(|error| error.to_string())?;
     match item {
+        Item::Hashbang(_) => writeln!(output, "  hashbang"),
         Item::Fact(fact) => {
             writeln!(
                 output,

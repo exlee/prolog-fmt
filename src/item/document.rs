@@ -282,6 +282,10 @@ fn spacing_between_items(
     next: &ItemRef<'_>,
     entries: &[Entry<'_>],
 ) -> Option<usize> {
+    if matches!(previous.as_ref(), Item::Hashbang(_)) || matches!(next.as_ref(), Item::Hashbang(_))
+    {
+        return Some(1);
+    }
     let previous_group = item_group(previous, entries);
     let next_group = item_group(next, entries);
     match (previous_group, next_group) {

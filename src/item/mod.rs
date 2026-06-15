@@ -43,6 +43,7 @@ pub struct SplitGroup<'source> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BroadItem {
+    Hashbang,
     Fact,
     Predicate,
     MacroPredicate,
@@ -194,6 +195,10 @@ fn discover_groups<'source>(items: &[ItemRef<'source>], _state: &AppState) -> Ve
 
 fn explore_item<'source>(raw: RawItem<'source>, state: &AppState) -> Item<'source> {
     match raw.broad {
+        BroadItem::Hashbang => Item::Hashbang(Hashbang {
+            source: raw.source,
+            span: raw.span,
+        }),
         BroadItem::Fact => {
             let signature = fact_signature(raw.source).expect("fact has signature");
             Item::Fact(Fact {
@@ -901,6 +906,28 @@ fn split_raw_items(source: &str, options: ExploreOptions) -> Vec<RawItem<'_>> {
                 quote = None;
             }
         } else {
+            if start.is_none()
+                && line <= 3
+                && (index == 0 || bytes[index - 1] == b'\n')
+                && bytes[index..].starts_with(b"#!")
+            {
+                let end = bytes[index..]
+                    .iter()
+                    .position(|byte| *byte == b'\n')
+                    .map_or(bytes.len(), |offset| index + offset);
+                items.push(RawItem {
+                    source: &source[index..end],
+                    span: Span {
+                        start: index,
+                        end,
+                        start_line: line,
+                        end_line: line,
+                    },
+                    broad: BroadItem::Hashbang,
+                });
+                index = end;
+                continue;
+            }
             if start.is_none() && !byte.is_ascii_whitespace() && byte != b'%' {
                 start = Some((index, line));
             }
@@ -1227,6 +1254,7 @@ fn term_signature(source: &str) -> Option<FactSignature<'_>> {
 
 fn item_signature<'source>(item: &Item<'source>) -> Option<GroupSignature<'source>> {
     match item {
+        Item::Hashbang(_) => None,
         Item::Fact(fact) => Some(GroupSignature::Callable(FactSignature {
             name: fact.name,
             arity: fact.arity,
@@ -1353,6 +1381,7 @@ mod clause;
 mod comment;
 mod document;
 mod fact;
+mod hashbang;
 mod initialization;
 mod macro_item;
 mod model;
@@ -1367,6 +1396,7 @@ pub use comment::Comment;
 use comment::{BlockComment, InlineComment, LineComment, VerticalComment};
 pub use document::Document;
 use fact::Fact;
+use hashbang::Hashbang;
 use initialization::{Initialization, InitializationKind};
 use macro_item::MacroItem;
 pub use model::Item;

@@ -1,8 +1,11 @@
-use super::{CHRPredicate, Fact, Initialization, MacroItem, Predicate, Query, Span, Whitespace};
+use super::{
+    CHRPredicate, Fact, Hashbang, Initialization, MacroItem, Predicate, Query, Span, Whitespace,
+};
 use crate::render::RenderBuffer;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Item<'source> {
+    Hashbang(Hashbang<'source>),
     Fact(Fact<'source>),
     Predicate(Predicate<'source>),
     Query(Query<'source>),
@@ -14,6 +17,7 @@ pub enum Item<'source> {
 impl Item<'_> {
     pub fn render(&self, buffer: &mut RenderBuffer) {
         match self {
+            Self::Hashbang(value) => value.render(buffer),
             Self::Fact(value) => value.render(buffer),
             Self::Predicate(value) => value.render(buffer),
             Self::Query(value) => value.render(buffer),
@@ -27,6 +31,7 @@ impl Item<'_> {
 impl<'source> Item<'source> {
     pub fn label(&self) -> &'static str {
         match self {
+            Self::Hashbang(_) => "hashbang",
             Self::Fact(_) => "fact",
             Self::Predicate(Predicate::Regular(_)) => "regular predicate",
             Self::Predicate(Predicate::DCG(_)) => "DCG predicate",
@@ -45,6 +50,7 @@ impl<'source> Item<'source> {
 
     pub fn source(&self) -> &'source str {
         match self {
+            Self::Hashbang(value) => value.source,
             Self::Fact(value) => value.source,
             Self::Predicate(Predicate::Regular(value)) => value.source,
             Self::Predicate(Predicate::DCG(value)) => value.source,
@@ -61,6 +67,7 @@ impl<'source> Item<'source> {
 
     pub fn span(&self) -> Span {
         match self {
+            Self::Hashbang(value) => value.span,
             Self::Fact(value) => value.span,
             Self::Predicate(Predicate::Regular(value)) => value.span,
             Self::Predicate(Predicate::DCG(value)) => value.span,

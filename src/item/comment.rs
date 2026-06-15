@@ -105,7 +105,27 @@ impl BlockComment<'_> {
             let trimmed = rendered.trim_start();
             let text = if let Some(content) = trimmed.strip_prefix('%') {
                 let indentation = &rendered[..rendered.len() - trimmed.len()];
-                format!("%{indentation}{content}")
+                if indentation.is_empty() {
+                    rendered
+                } else {
+                    let source_content = comment
+                        .source
+                        .trim_start()
+                        .strip_prefix('%')
+                        .expect("rendered percent comment source");
+                    let content = if source_content.starts_with(char::is_whitespace)
+                        || source_content.is_empty()
+                    {
+                        content
+                    } else {
+                        content.strip_prefix(' ').unwrap_or(content)
+                    };
+                    format!(
+                        "%{}{}",
+                        " ".repeat(indentation.chars().count().saturating_sub(1)),
+                        content
+                    )
+                }
             } else {
                 rendered
             };
