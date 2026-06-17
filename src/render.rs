@@ -129,16 +129,22 @@ impl RenderBuffer {
     }
 
     pub fn push_discovered_source(&mut self, source_line: usize, source: &str) {
-        let source = without_comments(source);
-        self.push_code_block(source_line, source.trim());
+        let without_comments = without_comments(source);
+        self.push_indented_code(
+            source_line,
+            without_comments.trim(),
+            0,
+            false,
+            source.trim(),
+        );
     }
 
     pub fn push_code_block(&mut self, source_line: usize, source: &str) {
-        self.push_indented_code(source_line, source, 0, false);
+        self.push_indented_code(source_line, source, 0, false, source);
     }
 
     pub fn push_aligned_code_block(&mut self, source_line: usize, source: &str) {
-        self.push_indented_code(source_line, source, 0, true);
+        self.push_indented_code(source_line, source, 0, true, source);
     }
 
     pub fn push_block(&mut self, source_line: usize, text: impl AsRef<str>) {
@@ -148,8 +154,8 @@ impl RenderBuffer {
     }
 
     pub fn push_clause(&mut self, source_line: usize, source: &str) {
-        let source = without_comments(source);
-        self.push_indented_code(source_line, &source, 1, false);
+        let without_comments = without_comments(source);
+        self.push_indented_code(source_line, &without_comments, 1, false, source);
     }
 
     pub fn push_compact_clause(&mut self, source_line: usize, source: &str) {
@@ -159,12 +165,13 @@ impl RenderBuffer {
             &compact_top_level_whitespace(&source),
             1,
             false,
+            &source,
         );
     }
 
     pub fn push_aligned_clause(&mut self, source_line: usize, source: &str) {
-        let source = without_comments(source);
-        self.push_indented_code(source_line, &source, 1, true);
+        let without_comments = without_comments(source);
+        self.push_indented_code(source_line, &without_comments, 1, true, source);
     }
 
     pub fn push_structured_clause(&mut self, source_line: usize, source: &str) {
@@ -179,16 +186,24 @@ impl RenderBuffer {
         source: &str,
         base_depth: usize,
         preserve_alignment: bool,
+        original_source: &str,
     ) {
         let formatted = format_multiline_brackets(source);
         let expanded_brackets = formatted != source;
+        let map_comment_lines = original_source.contains('%') || original_source.contains("/*");
+        let source_lines = original_source
+            .lines()
+            .enumerate()
+            .map(|(offset, line)| (source_line + offset, without_comments(line)))
+            .collect::<Vec<_>>();
+        let mut source_line_cursor = 0;
         let mut delimiters = Vec::new();
         let mut quote = None;
         let mut block_comment = false;
         let mut formatted_offset = 0;
         for (offset, raw_line) in formatted.lines().enumerate() {
             if quote.is_some() {
-                let source_line = if expanded_brackets {
+                let source_line = if expanded_brackets && !map_comment_lines {
                     source_line
                 } else {
                     source_line + offset
@@ -229,7 +244,7 @@ impl RenderBuffer {
                 &mut following_block_comment,
             );
             if following_quote.is_some() {
-                let source_line = if expanded_brackets {
+                let source_line = if expanded_brackets && !map_comment_lines {
                     source_line
                 } else {
                     source_line + offset
@@ -282,7 +297,14 @@ impl RenderBuffer {
                         .count(),
                 );
             self.insert_line(
-                if expanded_brackets {
+                if map_comment_lines {
+                    mapped_source_line(
+                        source_line + offset,
+                        raw_line,
+                        &source_lines,
+                        &mut source_line_cursor,
+                    )
+                } else if expanded_brackets {
                     source_line
                 } else {
                     source_line + offset
@@ -658,6 +680,32 @@ impl RenderBuffer {
             }
         }
     }
+}
+
+fn mapped_source_line(
+    fallback: usize,
+    rendered_line: &str,
+    source_lines: &[(usize, String)],
+    cursor: &mut usize,
+) -> usize {
+    let rendered_line = rendered_line.trim();
+    if rendered_line.is_empty() {
+        return fallback;
+    }
+    let Some((index, (source_line, _))) =
+        source_lines
+            .iter()
+            .enumerate()
+            .skip(*cursor)
+            .find(|(_, (_, source))| {
+                let source = source.trim();
+                !source.is_empty() && source.contains(rendered_line)
+            })
+    else {
+        return fallback;
+    };
+    *cursor = index;
+    *source_line
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
