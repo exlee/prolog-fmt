@@ -5,6 +5,17 @@ def dprint(s)
   puts s if true
 end
 
+namespace :dev do
+  desc "Run pre-push checks"
+  task :checks do
+    Dir.chdir(__dir__) do
+      Rake::Task["corpus:all"].invoke
+      sh "cargo clippy --all-features -- -D warnings"
+      sh "cargo test"
+    end
+  end
+end
+
 namespace :example do
   desc "Run example/scenarios.pl"
   task :run do
