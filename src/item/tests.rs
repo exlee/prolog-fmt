@@ -553,7 +553,14 @@ fn ignores_clause_operators_in_quotes_and_comments() {
 
     assert_eq!(predicate.clauses.len(), 3);
     assert_eq!(predicate.clauses[0].source, "text('a,b;->')");
-    assert_eq!(predicate.clauses[2].source, "% ignored , ; ->\n second(X)");
+    assert_eq!(predicate.clauses[2].source, "second(X)");
+    assert!(document.entries.iter().any(|entry| {
+        matches!(
+            entry,
+            Entry::Comment(comment)
+                if matches!(comment.as_ref(), Comment::Inline(comment) if comment.source == "% ignored , ; ->")
+        )
+    }));
 }
 
 #[test]
