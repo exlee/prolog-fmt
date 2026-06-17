@@ -354,8 +354,7 @@ impl RenderBuffer {
         let indentation = self
             .lines
             .iter()
-            .filter(|line| line.source_line <= source_line && !line.text.trim().is_empty())
-            .next_back()
+            .rfind(|line| line.source_line <= source_line && !line.text.trim().is_empty())
             .map_or(0, |line| line.text.len() - line.text.trim_start().len());
         self.push_block(
             source_line,

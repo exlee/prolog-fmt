@@ -2,6 +2,7 @@ use super::{ClauseRef, Span};
 use crate::render::RenderBuffer;
 
 #[derive(Debug, PartialEq, Eq)]
+#[allow(clippy::upper_case_acronyms)]
 pub enum Predicate<'source> {
     Regular(RegularPredicate<'source>),
     DCG(DCGPredicate<'source>),
