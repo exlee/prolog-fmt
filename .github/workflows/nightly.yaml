@@ -94,9 +94,12 @@ jobs:
     needs: prepare-targets
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v6
+
       - name: Create or update nightly release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           notes="Nightly build from ${GITHUB_SHA}"
