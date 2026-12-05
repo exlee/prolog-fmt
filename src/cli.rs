@@ -75,13 +75,8 @@ async fn run() -> Result<(), String> {
     Ok(())
 }
 
-fn format_file(source: &str, options: ExploreOptions, state: &AppState) -> String {
-    let document = explore_document_with_options(source, options, state);
-    let mut formatted = document.render();
-    if !formatted.ends_with('\n') {
-        formatted.push('\n');
-    }
-    formatted
+fn format_file(source: &str, options: ExploreOptions, _state: &AppState) -> String {
+    crate::format(source, options.swi)
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
