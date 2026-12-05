@@ -199,15 +199,19 @@ fn explore_item<'source>(raw: RawItem<'source>, state: &AppState) -> Item<'sourc
             source: raw.source,
             span: raw.span,
         }),
-        BroadItem::Fact => {
-            let signature = fact_signature(raw.source).expect("fact has signature");
-            Item::Fact(Fact {
+        // Unterminated or malformed text has no signature; it is kept as is.
+        BroadItem::Fact => match fact_signature(raw.source) {
+            Some(signature) => Item::Fact(Fact {
                 source: raw.source,
                 span: raw.span,
                 name: signature.name,
                 arity: signature.arity,
-            })
-        }
+            }),
+            None => Item::Macro(MacroItem {
+                source: raw.source,
+                span: raw.span,
+            }),
+        },
         BroadItem::Predicate => Item::Predicate(explore_predicate(raw, state)),
         BroadItem::MacroPredicate => Item::Predicate(Predicate::Macro(MacroPredicate {
             source: raw.source,

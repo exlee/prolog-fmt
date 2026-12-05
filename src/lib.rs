@@ -32,6 +32,15 @@ mod lib_tests {
     }
 
     #[test]
+    fn format_keeps_items_without_a_fact_signature() {
+        for source in ["\u{b}", "foo", "foo(a", "foo(a).\nbar("] {
+            let formatted = format(source, false);
+            let words = |text: &str| text.split_whitespace().collect::<String>();
+            assert_eq!(words(&formatted), words(source), "source {source:?}");
+        }
+    }
+
+    #[test]
     fn format_ends_with_newline() {
         assert!(format("a.", false).ends_with('\n'));
     }
