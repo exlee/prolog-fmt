@@ -3,6 +3,7 @@
 mod app_state;
 pub mod cli;
 mod item;
+mod join_lines;
 mod render;
 
 use app_state::AppState;
@@ -12,7 +13,8 @@ use item::{ExploreOptions, explore_document_with_options};
 /// The result always ends with a newline.
 pub fn format(source: &str, swi: bool) -> String {
     let state = AppState::default();
-    let document = explore_document_with_options(source, ExploreOptions { swi }, &state);
+    let source = join_lines::join_unseparated_lines(source);
+    let document = explore_document_with_options(&source, ExploreOptions { swi }, &state);
     let mut formatted = document.render();
     if !formatted.ends_with('\n') {
         formatted.push('\n');
